@@ -20,13 +20,6 @@ android {
         }
     }
 
-    // full = with WhatsApp accessibility helper, lite = without it (installs even when Play Protect blocks accessibility apps)
-    flavorDimensions 'edition'
-    productFlavors {
-        full { dimension 'edition' }
-        lite { dimension 'edition' }
-    }
-
     signingConfigs {
         release {
             // Same key on every build, so new versions install over old ones.

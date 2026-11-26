@@ -17,6 +17,16 @@ public final class Prefs {
     public static String model(Context c) { return p(c).getString("model", DEFAULT_MODEL); }
     public static void setModel(Context c, String m) { p(c).edit().putString("model", m).apply(); }
 
+    public static final String DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+    public static String groqKey(Context c) { return p(c).getString("groq_key", "").trim(); }
+    public static void setGroqKey(Context c, String k) { p(c).edit().putString("groq_key", k == null ? "" : k.trim()).apply(); }
+    public static String groqModel(Context c) { return p(c).getString("groq_model", DEFAULT_GROQ_MODEL); }
+    public static void setGroqModel(Context c, String m) { p(c).edit().putString("groq_model", m).apply(); }
+
+    public static int panelX(Context c) { return p(c).getInt("px", 0); }
+    public static int panelY(Context c, int def) { return p(c).getInt("py", def); }
+    public static void setPanel(Context c, int x, int y) { p(c).edit().putInt("px", x).putInt("py", y).apply(); }
+
     public static boolean autoIncoming(Context c) { return p(c).getBoolean("auto_incoming", true); }
     public static void setAutoIncoming(Context c, boolean v) { p(c).edit().putBoolean("auto_incoming", v).apply(); }
 

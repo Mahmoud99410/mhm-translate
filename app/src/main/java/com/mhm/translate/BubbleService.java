@@ -65,6 +65,10 @@ public class BubbleService extends Service {
     private TextView statusTv, enTv, backTv, noteTv;
     private LinearLayout resultBox, incomingBox;
     private String lastEnglish = "";
+    private String lastIncoming = "";   // last message from the other person (context for replies)
+    private ScrollView bodyScroll;
+    private boolean minimized;
+    private TextView minBtn;
 
     // banner for incoming messages
     private TextView banner;
@@ -222,23 +226,36 @@ public class BubbleService extends Service {
         bp.y = Prefs.bubbleY(this, screenH() / 3);
 
         bubble.setOnTouchListener(new View.OnTouchListener() {
-            float sx, sy; int ox, oy; boolean drag;
+            float sx, sy; int ox, oy; boolean drag, longDone;
+            final Runnable longPress = new Runnable() {
+                @Override public void run() {
+                    if (drag) return;
+                    longDone = true;
+                    showPanel();
+                    translateClipboard();
+                }
+            };
             @Override public boolean onTouch(View v, MotionEvent e) {
                 switch (e.getAction()) {
                     case MotionEvent.ACTION_DOWN:
-                        sx = e.getRawX(); sy = e.getRawY(); ox = bp.x; oy = bp.y; drag = false;
+                        sx = e.getRawX(); sy = e.getRawY(); ox = bp.x; oy = bp.y; drag = false; longDone = false;
+                        h.postDelayed(longPress, 600);
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         float dx = e.getRawX() - sx, dy = e.getRawY() - sy;
-                        if (!drag && (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8))) drag = true;
+                        if (!drag && (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8))) { drag = true; h.removeCallbacks(longPress); }
                         if (drag) {
                             bp.x = (int) (ox + dx); bp.y = (int) (oy + dy);
                             try { wm.updateViewLayout(bubble, bp); } catch (Exception ignored) {}
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
+                        h.removeCallbacks(longPress);
                         if (drag) Prefs.setBubble(BubbleService.this, bp.x, bp.y);
-                        else onBubbleTap();
+                        else if (!longDone) onBubbleTap();
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        h.removeCallbacks(longPress);
                         return true;
                 }
                 return false;
@@ -283,12 +300,33 @@ public class BubbleService extends Service {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = label("MHM ترجمة", 0xFF1F4FD1, 16, true);
+        TextView title = label("⠿ MHM ترجمة", 0xFF1F4FD1, 16, true);
+        title.setPadding(0, dp(6), 0, dp(6));
         head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView close = label("✕", 0xFF555555, 20, true);
-        close.setPadding(dp(12), dp(2), dp(4), dp(2));
-        close.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { hidePanel(); } });
-        head.addView(close);
+        head.addView(headBtn("⬆", new View.OnClickListener() { @Override public void onClick(View v) { movePanel(true); } }));
+        head.addView(headBtn("⬇", new View.OnClickListener() { @Override public void onClick(View v) { movePanel(false); } }));
+        minBtn = headBtn("➖", new View.OnClickListener() { @Override public void onClick(View v) { toggleMinimize(); } });
+        head.addView(minBtn);
+        head.addView(headBtn("✕", new View.OnClickListener() { @Override public void onClick(View v) { hidePanel(); } }));
+        // drag the window by its title bar
+        head.setOnTouchListener(new View.OnTouchListener() {
+            float sx, sy; int ox, oy;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        sx = e.getRawX(); sy = e.getRawY(); ox = pp.x; oy = pp.y; return true;
+                    case MotionEvent.ACTION_MOVE:
+                        pp.x = (int) (ox + (e.getRawX() - sx));
+                        pp.y = Math.max(0, (int) (oy + (e.getRawY() - sy)));
+                        try { wm.updateViewLayout(panel, pp); } catch (Exception ignored) {}
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        Prefs.setPanel(BubbleService.this, pp.x, pp.y);
+                        return true;
+                }
+                return false;
+            }
+        });
         panel.addView(head);
 
         statusTv = label("", 0xFF666666, 12, false);
@@ -303,6 +341,7 @@ public class BubbleService extends Service {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         sv.addView(body);
+        bodyScroll = sv;
         panel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // what I said (editable)
@@ -350,7 +389,7 @@ public class BubbleService extends Service {
         resultBox.addView(noteTv);
 
         resultBox.addView(row(
-                btn("✔ ضعها في واتساب", 0xFF2E7D32, new View.OnClickListener() { @Override public void onClick(View v) { insert(false); } }),
+                btn("✔ ضعها في خانة الكتابة", 0xFF2E7D32, new View.OnClickListener() { @Override public void onClick(View v) { insert(false); } }),
                 btn("📤 ضع وأرسل", 0xFF1565C0, new View.OnClickListener() { @Override public void onClick(View v) { insert(true); } })));
         resultBox.addView(row(
                 btn("📋 نسخ", 0xFF546E7A, new View.OnClickListener() { @Override public void onClick(View v) { copy(lastEnglish); toast("تم النسخ"); } }),
@@ -362,7 +401,7 @@ public class BubbleService extends Service {
                 btn("🎙 تكلم", 0xFFD32F2F, new View.OnClickListener() { @Override public void onClick(View v) { startListening(); } }),
                 btn("✍ ترجم ما كتبته", 0xFF00838F, new View.OnClickListener() { @Override public void onClick(View v) { translateTyped(); } })));
         body.addView(row(
-                btn("💬 ترجم رسائل المحادثة", 0xFF37474F, new View.OnClickListener() { @Override public void onClick(View v) { translateVisible(); } }),
+                btn("💬 ترجم رسائل الشاشة", 0xFF37474F, new View.OnClickListener() { @Override public void onClick(View v) { translateVisible(); } }),
                 btn("📋 ترجم المنسوخ", 0xFF5D4037, new View.OnClickListener() { @Override public void onClick(View v) { translateClipboard(); } })));
 
         // incoming translations
@@ -374,8 +413,37 @@ public class BubbleService extends Service {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         pp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        pp.y = dp(36);
+        pp.x = Prefs.panelX(this);
+        pp.y = Prefs.panelY(this, dp(36));
         pp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+    }
+
+    private TextView headBtn(String s, View.OnClickListener l) {
+        TextView t = label(s, 0xFF37474F, 17, true);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(rounded(0xFFECEFF1, 8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(36), dp(34));
+        lp.setMargins(dp(3), 0, dp(3), 0);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    /** Jump the window to the top or bottom of the screen so you can read the chat behind it. */
+    private void movePanel(boolean top) {
+        int hgt = panel.getHeight() > 0 ? panel.getHeight() : dp(300);
+        pp.x = 0;
+        pp.y = top ? dp(24) : Math.max(0, screenH() - hgt - dp(56));
+        try { wm.updateViewLayout(panel, pp); } catch (Exception ignored) {}
+        Prefs.setPanel(this, pp.x, pp.y);
+    }
+
+    /** Shrink the window to its title bar (tap again to restore). */
+    private void toggleMinimize() {
+        minimized = !minimized;
+        bodyScroll.setVisibility(minimized ? View.GONE : View.VISIBLE);
+        statusTv.setVisibility(minimized || TextUtils.isEmpty(statusTv.getText()) ? View.GONE : View.VISIBLE);
+        minBtn.setText(minimized ? "➕" : "➖");
     }
 
     private View spacer(int h) {
@@ -392,6 +460,7 @@ public class BubbleService extends Service {
     }
 
     private void showPanel() {
+        if (minimized) toggleMinimize();
         if (panelShown) return;
         panelFocusable = false;
         pp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
@@ -491,7 +560,7 @@ public class BubbleService extends Service {
         text = text == null ? "" : text.trim();
         if (text.isEmpty()) { status("لا يوجد نص للترجمة"); return; }
         status("⏳ جاري الترجمة...");
-        Tr.arToEn(this, text, new Tr.Cb() {
+        Tr.arToEn(this, text, lastIncoming, new Tr.Cb() {
             @Override public void done(Tr.Result r, String err) {
                 if (r == null) { status("❌ " + err); return; }
                 lastEnglish = r.main;
@@ -502,7 +571,7 @@ public class BubbleService extends Service {
                 noteTv.setText(TextUtils.isEmpty(note) ? "" : "⚠️ " + note);
                 noteTv.setVisibility(TextUtils.isEmpty(note) ? View.GONE : View.VISIBLE);
                 resultBox.setVisibility(View.VISIBLE);
-                status("✅ تمت الترجمة (" + r.engine + ") — راجع المعنى ثم اضغط «ضعها في واتساب»");
+                status("✅ تمت الترجمة (" + r.engine + ") — راجع المعنى ثم اضغط «ضعها في خانة الكتابة» أو «نسخ»");
             }
         });
     }
@@ -513,7 +582,7 @@ public class BubbleService extends Service {
         if (a == null) {
             copy(lastEnglish);
             if (Prefs.hasWaHelper(this)) {
-                status("⚠️ خدمة واتساب غير مفعّلة (من إعدادات إمكانية الوصول) — تم النسخ، الصقها يدوياً");
+                status("⚠️ خدمة «خانة الكتابة» غير مفعّلة (من إعدادات إمكانية الوصول) — تم النسخ، الصقها يدوياً");
             } else {
                 hidePanel();
                 toast("✅ تم النسخ — اضغط مطولاً على خانة الكتابة في واتساب ← لصق");
@@ -525,7 +594,7 @@ public class BubbleService extends Service {
             toast(send ? "تم الإرسال ✅" : "وُضعت في خانة الكتابة ✅");
         } else {
             copy(lastEnglish);
-            status("⚠️ لم أجد خانة الكتابة — افتح محادثة واتساب. تم النسخ، الصقها يدوياً");
+            status("⚠️ لم أجد خانة كتابة مفتوحة — اضغط على خانة الكتابة في المحادثة أولاً. تم النسخ، الصقها يدوياً");
         }
     }
 
@@ -533,7 +602,7 @@ public class BubbleService extends Service {
         WaAccessibilityService a = WaAccessibilityService.instance;
         if (a == null) { status(Prefs.hasWaHelper(this) ? "⚠️ فعّل خدمة MHM في إمكانية الوصول أولاً" : "في النسخة الخفيفة: حدّد النص في واتساب واختر «ترجم MHM» من القائمة"); return; }
         String t = a.entryText().trim();
-        if (t.isEmpty()) { status("خانة الكتابة في واتساب فارغة — اكتب بالعربي ثم اضغط هنا"); return; }
+        if (t.isEmpty()) { status("خانة الكتابة فارغة — اكتب بالعربي في المحادثة ثم اضغط هنا"); return; }
         if (Tr.isArabic(t)) {
             arEdit.setText(t);
             translateArabic(t);
@@ -546,7 +615,7 @@ public class BubbleService extends Service {
         WaAccessibilityService a = WaAccessibilityService.instance;
         if (a == null) { status(Prefs.hasWaHelper(this) ? "⚠️ فعّل خدمة MHM في إمكانية الوصول أولاً" : "في النسخة الخفيفة: حدّد النص في واتساب واختر «ترجم MHM» من القائمة"); return; }
         List<String> msgs = a.visibleIncomingEnglish(5);
-        if (msgs.isEmpty()) { status("لا توجد رسائل إنجليزية ظاهرة في المحادثة"); return; }
+        if (msgs.isEmpty()) { status("لا توجد رسائل إنجليزية ظاهرة على الشاشة"); return; }
         incomingBox.removeAllViews();
         status("⏳ ترجمة " + msgs.size() + " رسائل...");
         for (String m : msgs) translateIncoming(m, false);
@@ -563,6 +632,7 @@ public class BubbleService extends Service {
                     if (cd != null && cd.getItemCount() > 0 && cd.getItemAt(0).getText() != null)
                         t = cd.getItemAt(0).getText().toString().trim();
                 } catch (Exception ignored) {}
+                setPanelFocusable(false); // give focus back to the chat app
                 if (t.isEmpty()) { status("الحافظة فارغة — انسخ رسالة أولاً، أو حدّد النص واختر «ترجم MHM»"); return; }
                 if (Tr.isArabic(t)) { arEdit.setText(t); translateArabic(t); }
                 else { incomingBox.removeAllViews(); translateIncoming(t, true); }
@@ -572,6 +642,7 @@ public class BubbleService extends Service {
 
     /** English → Arabic, shown as a card in the panel. */
     private void translateIncoming(final String en, final boolean single) {
+        lastIncoming = en;
         if (single) status("⏳ جاري الترجمة...");
         Tr.enToAr(this, en, new Tr.Cb() {
             @Override public void done(Tr.Result r, String err) {
@@ -603,6 +674,7 @@ public class BubbleService extends Service {
     // ------------------------------------------------------------------ automatic incoming translation
     /** Called by the accessibility service when a new English message arrives in the open chat. */
     public void onIncoming(final String en) {
+        lastIncoming = en;
         Tr.enToAr(this, en, new Tr.Cb() {
             @Override public void done(Tr.Result r, String err) {
                 if (r == null) return;

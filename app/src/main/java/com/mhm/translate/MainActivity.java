@@ -33,7 +33,8 @@ public class MainActivity extends Activity {
     private LinearLayout root;
     private TextView stOverlay, stMic, stAcc, stNotif, stOffline, stKey, testOut;
     private Button startBtn;
-    private EditText keyEdit, testIn;
+    private EditText keyEdit, testIn, groqEdit;
+    private TextView stGroq;
 
     @Override protected void onCreate(Bundle s) {
         super.onCreate(s);
@@ -120,7 +121,7 @@ public class MainActivity extends Activity {
         TextView h = text("MHM Translate", 26, 0xFF1F4FD1, true);
         h.setGravity(Gravity.CENTER);
         root.addView(h);
-        TextView sub = text("تكلّم بالعربي → إنجليزي عامي طبيعي، وترجمة الرسائل الإنجليزية للعربي — بدون الخروج من واتساب", 14, 0xFF555555, false);
+        TextView sub = text("تكلّم بالعربي → إنجليزي عامي طبيعي، وترجمة الرسائل الإنجليزية للعربي — فوق أي تطبيق بدون الخروج منه", 14, 0xFF555555, false);
         sub.setGravity(Gravity.CENTER);
         root.addView(sub);
 
@@ -143,6 +144,26 @@ public class MainActivity extends Activity {
         stKey = text("", 13, 0xFF333333, false);
         k.addView(stKey);
 
+        // 1b) Groq (optional)
+        LinearLayout g = card("➕ مفتاح Groq المجاني (اختياري — لدقة أعلى عند انتهاء حصة Gemini)");
+        g.addView(text("ذكاء اصطناعي ثانٍ مجاني يُستخدم تلقائياً إذا انتهت حصة Gemini أو تعطّل، قبل اللجوء لترجمة جوجل. "
+                + "سجّل في console.groq.com ← API Keys ← Create API Key.", 13, 0xFF555555, false));
+        g.addView(button("🔑 افتح صفحة مفتاح Groq", 0xFF455A64, new View.OnClickListener() {
+            @Override public void onClick(View v) { open("https://console.groq.com/keys"); }
+        }));
+        groqEdit = new EditText(this);
+        groqEdit.setHint("الصق مفتاح Groq هنا (يبدأ بـ gsk_...)");
+        groqEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        groqEdit.setSingleLine(true);
+        groqEdit.setText(Prefs.groqKey(this));
+        groqEdit.setTextDirection(View.TEXT_DIRECTION_LTR);
+        g.addView(groqEdit);
+        g.addView(button("💾 حفظ واختبار مفتاح Groq", 0xFF2E7D32, new View.OnClickListener() {
+            @Override public void onClick(View v) { saveAndTestGroq(); }
+        }));
+        stGroq = text(Prefs.groqKey(this).isEmpty() ? "⚪ لا يوجد مفتاح (اختياري)" : "✅ يوجد مفتاح محفوظ", 13, 0xFF333333, false);
+        g.addView(stGroq);
+
         // 2) permissions
         LinearLayout p = card("2️⃣ الأذونات");
         stOverlay = permRow(p, "الظهور فوق التطبيقات (للفقاعة)", new View.OnClickListener() {
@@ -154,9 +175,9 @@ public class MainActivity extends Activity {
         stMic = permRow(p, "الميكروفون (للتكلم)", new View.OnClickListener() {
             @Override public void onClick(View v) { askRuntime(); }
         });
-        stAcc = permRow(p, "خدمة واتساب (إمكانية الوصول)", new View.OnClickListener() {
+        stAcc = permRow(p, "خانة الكتابة (إمكانية الوصول)", new View.OnClickListener() {
             @Override public void onClick(View v) {
-                Toast.makeText(MainActivity.this, "اختر «MHM Translate — واتساب» وفعّله", Toast.LENGTH_LONG).show();
+                Toast.makeText(MainActivity.this, "اختر «MHM Translate — خانة الكتابة» وفعّله", Toast.LENGTH_LONG).show();
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             }
         });
@@ -168,7 +189,7 @@ public class MainActivity extends Activity {
             p.addView(text("ℹ️ هذه النسخة الخفيفة: الترجمة تُنسخ وتلصقها أنت في واتساب. لترجمة رسالة وصلتك: حدّدها واختر «ترجم MHM». "
                     + "ولتحويل ما كتبته بالعربي: حدّده في خانة الكتابة ← «ترجم MHM» ← «استبدل النص».", 12, 0xFF666666, false));
         } else
-        p.addView(text("ℹ️ خدمة واتساب تسمح بوضع الترجمة في خانة الكتابة وإرسالها، وبترجمة الرسائل الواردة تلقائياً. "
+        p.addView(text("ℹ️ خدمة «خانة الكتابة» تسمح بوضع الترجمة مباشرة في خانة الكتابة في أي تطبيق (واتساب، ماسنجر، إنستغرام...)، وبترجمة رسائل الشاشة بدون نسخ، وبالترجمة التلقائية للرسائل الواردة في واتساب. "
                 + "إذا ظهرت رسالة «إعداد محظور» على أندرويد 13 أو أحدث: افتح «معلومات التطبيق» ← النقاط الثلاث ⋮ ← «السماح بالإعدادات المحظورة» ثم فعّل الخدمة.", 12, 0xFF666666, false));
         p.addView(button("⚙️ معلومات التطبيق", 0xFF607D8B, new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -195,7 +216,7 @@ public class MainActivity extends Activity {
         // 4) options
         LinearLayout opt = card("4️⃣ الخيارات");
         final CheckBox auto = new CheckBox(this);
-        auto.setText("ترجمة الرسائل الإنجليزية الواردة تلقائياً (تظهر فوق المحادثة)");
+        auto.setText("ترجمة الرسائل الإنجليزية الواردة في واتساب تلقائياً (تظهر أعلى الشاشة)");
         auto.setChecked(Prefs.autoIncoming(this));
         auto.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean c) { Prefs.setAutoIncoming(MainActivity.this, c); }
@@ -211,9 +232,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
         slp.setMargins(0, dp(12), 0, dp(6));
         root.addView(startBtn, slp);
-        root.addView(button("💬 افتح واتساب", 0xFF25D366, new View.OnClickListener() {
-            @Override public void onClick(View v) { openWhatsApp(); }
-        }));
 
         // 6) quick test
         LinearLayout t = card("🧪 تجربة سريعة");
@@ -230,14 +248,16 @@ public class MainActivity extends Activity {
         LinearLayout help = card("📖 طريقة الاستخدام");
         help.addView(text(
                 "• اضغط الفقاعة 🎙 وتكلّم بالعربي، ثم اضغطها ⏹ أو اسكت قليلاً.\n"
-              + "• تظهر نافذة صغيرة: ما قلته، الترجمة الإنجليزية العامية، ومعناها بالعربي للتأكد.\n"
-              + "• «ضعها في واتساب» تضع الجملة في خانة الكتابة، و«ضع وأرسل» ترسلها مباشرة.\n"
-              + "• الرسائل الإنجليزية الواردة تُترجم تلقائياً وتظهر في شريط أعلى الشاشة.\n"
-              + "• «ترجم رسائل المحادثة» يترجم آخر الرسائل الإنجليزية الظاهرة بدون نسخ.\n"
-              + "• «ترجم ما كتبته» يترجم النص الذي كتبته بالعربي في خانة واتساب.\n"
-              + "• يمكنك أيضاً تحديد أي نص في واتساب واختيار «ترجم MHM» من القائمة.\n"
+              + "• تظهر نافذة صغيرة: ما قلته (يمكنك تعديله)، الترجمة الإنجليزية العامية، ومعناها بالعربي للتأكد.\n"
+              + "• «ضعها في خانة الكتابة» تضع الجملة في خانة الكتابة في التطبيق المفتوح، و«ضع وأرسل» ترسلها، و«نسخ» تنسخها.\n"
+              + "• حرّك النافذة بسحب شريط العنوان ⠿، أو اضغط ⬆ / ⬇ لرفعها أو إنزالها، و➖ لتصغيرها حتى تقرأ ما خلفها.\n"
+              + "• انسخ أي نص ثم اضغط مطولاً على الفقاعة ← يترجمه فوراً (أو زر «ترجم المنسوخ»).\n"
+              + "• «ترجم رسائل الشاشة» يترجم الرسائل الإنجليزية الظاهرة بدون نسخ.\n"
+              + "• «ترجم ما كتبته» يترجم ما كتبته بالعربي في خانة الكتابة.\n"
+              + "• في واتساب: الرسائل الإنجليزية الواردة تُترجم تلقائياً في شريط أعلى الشاشة.\n"
+              + "• يمكنك أيضاً تحديد أي نص واختيار «ترجم MHM» من القائمة.\n"
               + "• اسحب الفقاعة لتغيير مكانها. للإيقاف: من الإشعار ← إيقاف.\n"
-              + "• ملاحظة: النصوص تُرسل إلى Google (Gemini) لترجمتها.", 14, 0xFF333333, false));
+              + "• ملاحظة: النصوص التي تطلب ترجمتها تُرسل إلى Google (Gemini) أو Groq لترجمتها.", 14, 0xFF333333, false));
     }
 
     private void refresh() {
@@ -306,7 +326,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (Prefs.hasWaHelper(this) && !accEnabled())
-            Toast.makeText(this, "الفقاعة تعمل ✅ — فعّل «خدمة واتساب» ليتم وضع الترجمة في المحادثة تلقائياً", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "الفقاعة تعمل ✅ — فعّل «خانة الكتابة» ليتم وضع الترجمة في المحادثة مباشرة", Toast.LENGTH_LONG).show();
         startBtn.postDelayed(new Runnable() { @Override public void run() { refresh(); } }, 300);
     }
 
@@ -316,13 +336,24 @@ public class MainActivity extends Activity {
         Prefs.setModel(this, Prefs.DEFAULT_MODEL);
         if (key.isEmpty()) { stKey.setText("⚪ تم حذف المفتاح — سيُستخدم مترجم جوجل"); return; }
         stKey.setText("⏳ جاري الاختبار...");
-        Tr.testKey(this, new Tr.Cb() {
+        Tr.testEngine(this, false, new Tr.Cb() {
             @Override public void done(Tr.Result r, String err) {
                 if (r == null) { stKey.setText("❌ " + err); return; }
-                if ("Gemini".equals(r.engine))
-                    stKey.setText("✅ المفتاح يعمل (" + Prefs.model(MainActivity.this) + ")\nمثال: «هلا كيفك؟ بدي أحكي معك بكرة إذا فاضي» ← " + r.main);
-                else
-                    stKey.setText("❌ " + r.note);
+                stKey.setText("✅ المفتاح يعمل (" + r.engine + ")\nمثال: «هلا كيفك؟ بدي أحكي معك بكرا إذا فاضي» ← " + r.main);
+            }
+        });
+    }
+
+    private void saveAndTestGroq() {
+        String key = groqEdit.getText().toString().trim();
+        Prefs.setGroqKey(this, key);
+        Prefs.setGroqModel(this, Prefs.DEFAULT_GROQ_MODEL);
+        if (key.isEmpty()) { stGroq.setText("⚪ لا يوجد مفتاح (اختياري)"); return; }
+        stGroq.setText("⏳ جاري الاختبار...");
+        Tr.testEngine(this, true, new Tr.Cb() {
+            @Override public void done(Tr.Result r, String err) {
+                if (r == null) { stGroq.setText("❌ " + err); return; }
+                stGroq.setText("✅ المفتاح يعمل (" + r.engine + ")\nمثال ← " + r.main);
             }
         });
     }

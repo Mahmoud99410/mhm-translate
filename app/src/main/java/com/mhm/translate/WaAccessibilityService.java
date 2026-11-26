@@ -15,10 +15,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * Works only inside WhatsApp:
+ * Works with the app that is open (WhatsApp, Messenger, Instagram, Telegram...):
  *  - puts the English translation into the message box (and can press Send)
  *  - reads the text you typed in the message box
- *  - spots new incoming English messages so they get translated automatically
+ *  - reads English messages on screen when you ask
+ *  - in WhatsApp: spots new incoming English messages so they get translated automatically
  */
 public class WaAccessibilityService extends AccessibilityService {
 
@@ -65,25 +66,32 @@ public class WaAccessibilityService extends AccessibilityService {
         Msg(String t, boolean in) { text = t; incoming = in; }
     }
 
-    /** Root node of the WhatsApp window (even when our panel is on top of it). */
+    /** Root node of the app the user is using (skips our own bubble/panel, the keyboard and the status bar). */
     private AccessibilityNodeInfo waRoot() {
+        String me = getPackageName();
         try {
             List<AccessibilityWindowInfo> ws = getWindows();
             if (ws != null) {
                 for (AccessibilityWindowInfo w : ws) {
+                    if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                     AccessibilityNodeInfo r = w.getRoot();
-                    if (r != null && r.getPackageName() != null
-                            && r.getPackageName().toString().startsWith("com.whatsapp")) {
-                        pkg = r.getPackageName().toString();
-                        return r;
-                    }
+                    if (r == null || r.getPackageName() == null) continue;
+                    String rp = r.getPackageName().toString();
+                    if (rp.equals(me)) continue;
+                    pkg = rp;
+                    return r;
                 }
             }
         } catch (Exception ignored) {}
         AccessibilityNodeInfo r = getRootInActiveWindow();
-        if (r != null && r.getPackageName() != null && r.getPackageName().toString().startsWith("com.whatsapp")) return r;
+        if (r != null && r.getPackageName() != null && !r.getPackageName().toString().equals(me)) {
+            pkg = r.getPackageName().toString();
+            return r;
+        }
         return null;
     }
+
+    private boolean isWhatsApp() { return pkg != null && pkg.startsWith("com.whatsapp"); }
 
     public boolean whatsAppOpen() { return waRoot() != null; }
 
@@ -92,7 +100,10 @@ public class WaAccessibilityService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo findEntry(AccessibilityNodeInfo root) {
-        AccessibilityNodeInfo n = first(root.findAccessibilityNodeInfosByViewId(pkg + ":id/entry"));
+        AccessibilityNodeInfo n = null;
+        try { n = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT); } catch (Exception ignored) {}
+        if (n != null && n.isEditable()) return n;
+        n = first(root.findAccessibilityNodeInfosByViewId(pkg + ":id/entry"));
         if (n == null) n = findEditable(root, 0);
         return n;
     }
@@ -193,7 +204,7 @@ public class WaAccessibilityService extends AccessibilityService {
         List<String> res = new ArrayList<>();
         AccessibilityNodeInfo root = waRoot();
         if (root == null) return res;
-        List<Msg> msgs = collectMessages(root);
+        List<Msg> msgs = isWhatsApp() ? collectMessages(root) : new ArrayList<Msg>();
         for (Msg m : msgs) if (m.incoming && Tr.looksEnglish(m.text) && !Tr.isMine(m.text)) res.add(m.text);
         if (msgs.isEmpty()) {
             collectEnglishTexts(root, res, 0);
@@ -208,7 +219,7 @@ public class WaAccessibilityService extends AccessibilityService {
         BubbleService bs = BubbleService.instance;
         if (bs == null || !Prefs.autoIncoming(this)) { baseline = true; return; }
         AccessibilityNodeInfo root = waRoot();
-        if (root == null) return;
+        if (root == null || !isWhatsApp()) return;
         List<Msg> msgs = collectMessages(root);
         if (msgs.isEmpty()) return;
 

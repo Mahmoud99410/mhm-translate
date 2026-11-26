@@ -75,49 +75,83 @@ public final class Tr {
 
     // ---------- prompts ----------
     private static final String SYS_TO_EN =
-        "You are a chat translator for a Jordanian Arabic speaker who texts English speakers on WhatsApp and social media.\n" +
-        "The input is Arabic (usually Jordanian/Levantine dialect, often from speech-to-text, so it may have small recognition mistakes or no punctuation).\n" +
-        "Translate it into natural, CASUAL, everyday spoken English — exactly how a native speaker would text a friend or coworker: " +
-        "use contractions (I'm, don't, gonna is fine), common simple words and natural phrasing. " +
-        "Do NOT use formal, academic or literary English and do NOT translate word-for-word. " +
-        "Keep the meaning, intent, tone, names, numbers and emojis. Do not add new information. " +
-        "If the input is already English, just rewrite it as natural casual English.\n" +
-        "Then translate YOUR English back into simple Arabic (close to Jordanian everyday Arabic) so the user can check the meaning.\n" +
-        "Return ONLY JSON: {\"english\":\"...\",\"back_arabic\":\"...\",\"clear\":true,\"note_ar\":\"\"}\n" +
-        "Set clear=false and write a short Arabic note in note_ar if the Arabic was ambiguous or the English might be misunderstood; otherwise note_ar is empty.";
+        "You are an expert Arabic→English chat translator for a Jordanian man who texts English speakers on WhatsApp, Messenger and Instagram.\n" +
+        "INPUT: Arabic, usually Jordanian/Levantine colloquial (e.g. بدي=I want, هسا/هلأ=now, شو=what, ليش=why, وين=where, منيح/تمام=good/fine, " +
+        "يلا=come on/let's go, خلص=ok/done/enough, ماشي=ok, إشي=something, ولا إشي=nothing, زلمة=man/guy, والله=honestly/I swear, " +
+        "إن شاء الله=hopefully/I'll try, يعطيك العافية=thanks for your effort, مش=not, بكرا=tomorrow, لسا=still/not yet). " +
+        "It often comes from speech-to-text, so silently fix obvious recognition mistakes using the most likely intended meaning.\n" +
+        "OUTPUT STYLE: natural, CASUAL, everyday English exactly as a fluent native speaker would text — contractions, common simple words, " +
+        "natural word order and idioms where a native would use them. NOT formal, NOT academic, NOT word-for-word, NOT overly slangy.\n" +
+        "ACCURACY RULES: keep the exact meaning and intent (question vs statement, tense, who does what, negation, politeness level, numbers, " +
+        "times, prices, names, places, emojis). Never add, drop or soften information. Translate religious/cultural phrases by their real " +
+        "function in the conversation, not literally.\n" +
+        "If a previous message from the other person is given as context, use it only to choose the right wording (e.g. it's a reply) — do not translate the context.\n" +
+        "If the input is already English, rewrite it as correct, natural casual English with the same meaning.\n" +
+        "THEN translate your English back into simple everyday Arabic (Jordanian-friendly) faithfully, so the user can verify the meaning.\n" +
+        "Return ONLY a JSON object: {\"english\":\"...\",\"back_arabic\":\"...\",\"clear\":true,\"note_ar\":\"\"}\n" +
+        "Set clear=false and explain briefly in Arabic in note_ar if the Arabic was ambiguous, if you had to guess a misheard word, or if the English could be misunderstood; otherwise note_ar is empty.";
 
     private static final String SYS_TO_AR =
-        "You translate English chat messages (WhatsApp / social media) for a Jordanian Arabic speaker.\n" +
-        "Translate into clear, natural, simple Arabic close to everyday Jordanian usage. " +
-        "Understand slang, abbreviations (lol, btw, idk, gonna, wanna, brb...) and idioms by their real meaning, not literally.\n" +
-        "Return ONLY JSON: {\"arabic\":\"...\",\"note_ar\":\"\"}\n" +
-        "note_ar: a very short Arabic explanation of any slang/idiom/abbreviation used, otherwise empty.";
+        "You are an expert English→Arabic translator for a Jordanian man reading chat messages (WhatsApp, Messenger, Instagram, comments, posts).\n" +
+        "Translate the message into accurate, natural, easy everyday Arabic that a Jordanian understands immediately (simple Modern Standard " +
+        "with common colloquial wording where it sounds more natural).\n" +
+        "ACCURACY RULES: convey the exact meaning, tone and intent (joke, sarcasm, question, request, complaint, politeness). Keep names, numbers, " +
+        "prices, dates, times, links and emojis. Understand slang, abbreviations and idioms by their real meaning (lol, btw, idk, tbh, ngl, " +
+        "gonna, wanna, gotta, brb, np, ty, smh, \"no worries\", \"I'm down\", \"hit me up\", \"my bad\"...), never literally. Fix the sender's typos silently.\n" +
+        "If the text is long, translate all of it — do not summarize.\n" +
+        "Return ONLY a JSON object: {\"arabic\":\"...\",\"note_ar\":\"\"}\n" +
+        "note_ar: a very short Arabic explanation of any slang, idiom, abbreviation or cultural reference used (e.g. \"idk = لا أعرف\"), otherwise empty.";
 
     // ---------- public API ----------
-    public static void arToEn(Context c, String ar, Cb cb) { run(c, ar, true, cb); }
-    public static void enToAr(Context c, String en, Cb cb) { run(c, en, false, cb); }
+    public static void arToEn(Context c, String ar, Cb cb) { run(c, ar, true, null, cb); }
+    /** context = the last message from the other person (helps choose natural wording for a reply). */
+    public static void arToEn(Context c, String ar, String context, Cb cb) { run(c, ar, true, context, cb); }
+    public static void enToAr(Context c, String en, Cb cb) { run(c, en, false, null, cb); }
 
-    private static void run(Context c, final String text, final boolean toEn, final Cb cb) {
+    private static String userText(String text, String context) {
+        if (context == null || context.trim().isEmpty()) return text;
+        return "Context — the other person's previous message (do NOT translate this): " + context.trim()
+                + "\n\nTranslate this:\n" + text;
+    }
+
+    /** Order: Gemini → Groq (optional second free AI) → Google ML Kit offline. */
+    private static void run(Context c, final String text, final boolean toEn, final String context, final Cb cb) {
         final Context ac = c.getApplicationContext();
-        final String key = Prefs.key(ac);
-        if (key.isEmpty()) {
-            mlkit(ac, text, toEn, "لا يوجد مفتاح Gemini — استُخدمت ترجمة جوجل (أقل عامية)", cb);
+        final String gKey = Prefs.key(ac);
+        final String qKey = Prefs.groqKey(ac);
+        if (gKey.isEmpty() && qKey.isEmpty()) {
+            mlkit(ac, text, toEn, "لا يوجد مفتاح Gemini — استُخدمت ترجمة جوجل (أقل دقة وأقل عامية)", cb);
             return;
         }
         EX.execute(new Runnable() {
             @Override public void run() {
-                String reason;
-                try {
-                    final Result r = gemini(ac, key, text, toEn);
-                    r.engine = "Gemini";
-                    UI.post(new Runnable() { @Override public void run() { cb.done(r, null); } });
-                    return;
-                } catch (QuotaEx q) {
-                    reason = "انتهت حصة Gemini المجانية مؤقتاً — تم التحويل لترجمة جوجل";
-                } catch (Exception e) {
-                    reason = "تعذّر Gemini (" + shortMsg(e) + ") — تم التحويل لترجمة جوجل";
+                String reason = "";
+                final String input = userText(text, context);
+                if (!gKey.isEmpty()) {
+                    try {
+                        final Result r = gemini(ac, gKey, input, toEn);
+                        r.engine = "Gemini";
+                        UI.post(new Runnable() { @Override public void run() { cb.done(r, null); } });
+                        return;
+                    } catch (QuotaEx q) {
+                        reason = "انتهت حصة Gemini المجانية مؤقتاً";
+                    } catch (Exception e) {
+                        reason = "تعذّر Gemini (" + shortMsg(e) + ")";
+                    }
                 }
-                final String rs = reason;
+                if (!qKey.isEmpty()) {
+                    try {
+                        final Result r = groq(ac, qKey, input, toEn);
+                        r.engine = "Groq";
+                        UI.post(new Runnable() { @Override public void run() { cb.done(r, null); } });
+                        return;
+                    } catch (QuotaEx q) {
+                        reason += (reason.isEmpty() ? "" : " • ") + "انتهت حصة Groq مؤقتاً";
+                    } catch (Exception e) {
+                        reason += (reason.isEmpty() ? "" : " • ") + "تعذّر Groq (" + shortMsg(e) + ")";
+                    }
+                }
+                final String rs = reason + " — تم التحويل لترجمة جوجل";
                 UI.post(new Runnable() { @Override public void run() { mlkit(ac, text, toEn, rs, cb); } });
             }
         });
@@ -183,11 +217,11 @@ public final class Tr {
                 .put("parts", new JSONArray().put(new JSONObject().put("text", text)))));
         body.put("generationConfig", new JSONObject()
                 .put("responseMimeType", "application/json")
-                .put("temperature", 0.4));
+                .put("temperature", 0.2));
 
         String resp = http("POST",
                 "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
-                key, body.toString());
+                "x-goog-api-key", key, body.toString());
 
         JSONObject j = new JSONObject(resp);
         JSONArray cands = j.optJSONArray("candidates");
@@ -202,11 +236,14 @@ public final class Tr {
                 if (!p.optBoolean("thought", false)) sb.append(p.optString("text", ""));
             }
         }
-        String t = sb.toString().trim();
+        return parse(sb.toString(), toEn);
+    }
+
+    private static Result parse(String raw, boolean toEn) throws Exception {
+        String t = raw == null ? "" : raw.trim();
         int a = t.indexOf('{'), b = t.lastIndexOf('}');
         if (a >= 0 && b > a) t = t.substring(a, b + 1);
         JSONObject o = new JSONObject(t);
-
         Result r = new Result();
         if (toEn) {
             r.main = o.optString("english", "").trim();
@@ -218,15 +255,70 @@ public final class Tr {
             r.main = o.optString("arabic", "").trim();
             r.note = o.optString("note_ar", "").trim();
         }
-        if (r.main.isEmpty()) throw new Exception("رد غير مفهوم من Gemini");
+        if (r.main.isEmpty()) throw new Exception("رد غير مفهوم");
         return r;
+    }
+
+    // ---------- Groq (optional second free AI) ----------
+    private static Result groq(Context c, String key, String text, boolean toEn) throws Exception {
+        String model = Prefs.groqModel(c);
+        try {
+            return groqCall(key, model, text, toEn);
+        } catch (HttpEx e) {
+            if (e.code == 429) throw new QuotaEx();
+            if (e.code == 401) throw new Exception("مفتاح Groq غير صحيح");
+            if (e.code == 404 || (e.code == 400 && e.body.contains("model"))) {
+                String m = pickGroqModel(key);
+                if (m != null && !m.equals(model)) {
+                    Prefs.setGroqModel(c, m);
+                    return groqCall(key, m, text, toEn);
+                }
+            }
+            throw e;
+        }
+    }
+
+    private static Result groqCall(String key, String model, String text, boolean toEn) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("model", model);
+        body.put("temperature", 0.2);
+        body.put("response_format", new JSONObject().put("type", "json_object"));
+        body.put("messages", new JSONArray()
+                .put(new JSONObject().put("role", "system").put("content", toEn ? SYS_TO_EN : SYS_TO_AR))
+                .put(new JSONObject().put("role", "user").put("content", text)));
+        String resp = http("POST", "https://api.groq.com/openai/v1/chat/completions",
+                "Authorization", "Bearer " + key, body.toString());
+        JSONObject j = new JSONObject(resp);
+        String content = j.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "");
+        return parse(content, toEn);
+    }
+
+    private static String pickGroqModel(String key) {
+        try {
+            JSONArray ms = new JSONObject(http("GET", "https://api.groq.com/openai/v1/models",
+                    "Authorization", "Bearer " + key, null)).optJSONArray("data");
+            if (ms == null) return null;
+            String[] prefer = {"gpt-oss-120b", "llama-4-maverick", "70b", "llama-4", "qwen", "gpt-oss"};
+            for (String want : prefer) {
+                for (int i = 0; i < ms.length(); i++) {
+                    String id = ms.getJSONObject(i).optString("id", "");
+                    String low = id.toLowerCase();
+                    if (low.contains("whisper") || low.contains("guard") || low.contains("tts")
+                            || low.contains("playai") || low.contains("compound")) continue;
+                    if (low.contains(want)) return id;
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** If the default model name stops working, pick the best available Flash model automatically. */
     private static String pickModel(String key) {
         try {
             JSONObject j = new JSONObject(http("GET",
-                    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", key, null));
+                    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", "x-goog-api-key", key, null));
             JSONArray ms = j.optJSONArray("models");
             if (ms == null) return null;
             String best = null; int bestScore = -1;
@@ -252,12 +344,12 @@ public final class Tr {
         }
     }
 
-    private static String http(String method, String url, String key, String body) throws Exception {
+    private static String http(String method, String url, String authHeader, String authValue, String body) throws Exception {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         h.setRequestMethod(method);
         h.setConnectTimeout(10000);
         h.setReadTimeout(30000);
-        h.setRequestProperty("x-goog-api-key", key);
+        h.setRequestProperty(authHeader, authValue);
         if (body != null) {
             h.setDoOutput(true);
             h.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -285,7 +377,25 @@ public final class Tr {
 
     /** Quick check used by the "test key" button. */
     public static void testKey(final Context c, final Cb cb) {
-        arToEn(c, "هلا كيفك؟ بدي أحكي معك بكرة إذا فاضي", cb);
+        arToEn(c, "هلا كيفك؟ بدي أحكي معك بكرا إذا فاضي", cb);
+    }
+
+    /** Tests one engine only ("gemini" or "groq") so each key can be checked separately. */
+    public static void testEngine(final Context c, final boolean groqEngine, final Cb cb) {
+        final Context ac = c.getApplicationContext();
+        EX.execute(new Runnable() {
+            @Override public void run() {
+                Result r = null; String err = null;
+                String sample = "هلا كيفك؟ بدي أحكي معك بكرا إذا فاضي";
+                try {
+                    if (groqEngine) { r = groq(ac, Prefs.groqKey(ac), sample, true); r.engine = "Groq " + Prefs.groqModel(ac); }
+                    else { r = gemini(ac, Prefs.key(ac), sample, true); r.engine = "Gemini " + Prefs.model(ac); }
+                } catch (QuotaEx q) { err = "انتهت الحصة المجانية مؤقتاً — جرّب لاحقاً"; }
+                catch (Exception e) { err = shortMsg(e); }
+                final Result fr = r; final String fe = err;
+                UI.post(new Runnable() { @Override public void run() { cb.done(fr, fe); } });
+            }
+        });
     }
 
     // ---------- Google ML Kit (offline fallback) ----------
