@@ -94,6 +94,7 @@ public class BubbleService extends Service {
         startFg();
         buildBubble();
         buildPanel();
+        BubbleTileService.refresh(this);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -110,6 +111,7 @@ public class BubbleService extends Service {
         if (panelShown) safeRemove(panel);
         if (sr != null) { try { sr.destroy(); } catch (Exception ignored) {} }
         super.onDestroy();
+        BubbleTileService.refresh(this);
     }
 
     private void safeRemove(View v) {

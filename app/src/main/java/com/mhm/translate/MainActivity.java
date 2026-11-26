@@ -139,6 +139,9 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
         slp.setMargins(0, dp(10), 0, dp(6));
         root.addView(startBtn, slp);
+        root.addView(button("⚡ أضف زر التشغيل السريع (القائمة العلوية)", 0xFF455A64, new View.OnClickListener() {
+            @Override public void onClick(View v) { addTile(); }
+        }));
 
         // ---- 1) translation source info
         LinearLayout src = card("1️⃣ الترجمة مجانية بالكامل — بدون مفاتيح أو اشتراكات");
@@ -198,7 +201,8 @@ public class MainActivity extends Activity {
               + "• لفهم رسالة إنجليزية: انسخها ثم اضغط مطولاً على الفقاعة، أو اضغط «الصق وترجم» في النافذة.\n"
               + "• حرّك النافذة بسحب شريط العنوان ⠿، أو اضغط ⬆ / ⬇ لرفعها أو إنزالها، و➖ لتصغيرها حتى تقرأ ما خلفها.\n"
               + "• يمكنك أيضاً تحديد أي نص في أي تطبيق واختيار «ترجم MHM» من القائمة.\n"
-              + "• اسحب الفقاعة لتغيير مكانها. للإيقاف: من الإشعار ← إيقاف.\n"
+              + "• اسحب الفقاعة لتغيير مكانها.\n"
+              + "• تشغيل وإيقاف سريع: من زر «MHM ترجمة» في القائمة العلوية (التشغيل السريع)، أو من الإشعار ← إيقاف.\n"
               + "• ملاحظة: النص الذي تطلب ترجمته يُرسل لموقع الترجمة لترجمته.", 14, 0xFF333333, false));
     }
 
@@ -277,6 +281,25 @@ public class MainActivity extends Activity {
             }
         };
         if (Tr.isArabic(t)) Tr.arToEn(this, t, null, cb); else Tr.enToAr(this, t, cb);
+    }
+
+    /** Adds the "MHM ترجمة" tile to the Quick Settings panel. */
+    private void addTile() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                android.app.StatusBarManager sbm = getSystemService(android.app.StatusBarManager.class);
+                sbm.requestAddTileService(new android.content.ComponentName(this, BubbleTileService.class),
+                        "MHM ترجمة", android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_tile),
+                        getMainExecutor(), new java.util.function.Consumer<Integer>() {
+                            @Override public void accept(Integer result) {
+                                if (result != null && result == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED)
+                                    Toast.makeText(MainActivity.this, "الزر موجود مسبقاً في التشغيل السريع ✅", Toast.LENGTH_LONG).show();
+                            }
+                        });
+                return;
+            } catch (Exception ignored) {}
+        }
+        Toast.makeText(this, "اسحب القائمة العلوية مرتين ← اضغط ✏️ (تعديل) ← اسحب «MHM ترجمة» إلى الأزرار", Toast.LENGTH_LONG).show();
     }
 
     private void open(String url) {

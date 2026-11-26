@@ -48,6 +48,26 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".QuickStartActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
+        <!-- Quick Settings tile (the top pull-down panel) -->
+        <service
+            android:name=".BubbleTileService"
+            android:exported="true"
+            android:label="MHM ترجمة"
+            android:icon="@drawable/ic_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".BubbleService"
             android:exported="false"
