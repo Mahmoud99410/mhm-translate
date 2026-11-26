@@ -81,6 +81,8 @@ public class BubbleService extends Service {
     private int errorsInRow;
     private AudioManager am;
     private boolean muted;
+    private final java.util.List<Integer> mutedStreams = new java.util.ArrayList<>();
+    private int savedRinger = -1;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -541,7 +543,11 @@ public class BubbleService extends Service {
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10000L);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 10000L);
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60000L);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 600000L);
+        if (Build.VERSION.SDK_INT >= 33) {
+            // one continuous session (no restarts → no repeated beeps) where the recognizer supports it
+            i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS);
+        }
         try { sr.startListening(i); }
         catch (Exception e) { h.postDelayed(listenRunnable, 500); }
     }
@@ -609,6 +615,19 @@ public class BubbleService extends Service {
             }
         }
 
+        // continuous (segmented) session: a piece of speech is ready, keep listening without restarting
+        @Override public void onSegmentResults(Bundle b) {
+            errorsInRow = 0;
+            ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+            commitPartial((l != null && !l.isEmpty()) ? l.get(0) : partial);
+            arEdit.setText(currentText());
+        }
+
+        @Override public void onEndOfSegmentedSession() {
+            if (wantRec) h.postDelayed(listenRunnable, 120);
+            else finishRecording();
+        }
+
         @Override public void onResults(Bundle b) {
             errorsInRow = 0;
             ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
@@ -638,13 +657,34 @@ public class BubbleService extends Service {
         }
     };
 
-    /** Hides the recognizer's start "beep" that would otherwise repeat on every automatic restart. */
+    /**
+     * Silences the recognizer's "beep" while recording. Phones play it on different sound channels,
+     * so every likely channel is muted during recording and restored right after.
+     */
     private void mute(boolean on) {
         if (Build.VERSION.SDK_INT < 23 || am == null || muted == on) return;
-        try {
-            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, on ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE, 0);
-            muted = on;
-        } catch (Exception ignored) {}
+        if (on) {
+            try { savedRinger = am.getRingerMode(); } catch (Exception e) { savedRinger = -1; }
+            int[] streams = {AudioManager.STREAM_MUSIC, AudioManager.STREAM_SYSTEM, AudioManager.STREAM_NOTIFICATION};
+            mutedStreams.clear();
+            for (int st : streams) {
+                try {
+                    if (am.isStreamMute(st)) continue;          // already silent — leave it as the user set it
+                    am.adjustStreamVolume(st, AudioManager.ADJUST_MUTE, 0);
+                    mutedStreams.add(st);
+                } catch (Exception ignored) {}
+            }
+            muted = true;
+        } else {
+            for (int st : mutedStreams) {
+                try { am.adjustStreamVolume(st, AudioManager.ADJUST_UNMUTE, 0); } catch (Exception ignored) {}
+            }
+            mutedStreams.clear();
+            try {
+                if (savedRinger >= 0 && am.getRingerMode() != savedRinger) am.setRingerMode(savedRinger);
+            } catch (Exception ignored) {}
+            muted = false;
+        }
     }
 
     // ------------------------------------------------------------------ translate
