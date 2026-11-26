@@ -16,6 +16,7 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -24,7 +25,6 @@ import android.os.Looper;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
-import android.speech.tts.TextToSpeech;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -40,9 +40,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
 
+/**
+ * Floating 🎙 bubble + small translation window that works over any app.
+ *  - Arabic → casual English: record (until you press stop) or type, then copy the English.
+ *  - English → Arabic: paste a message to understand it.
+ */
 public class BubbleService extends Service {
 
     public static BubbleService instance;
@@ -60,28 +63,24 @@ public class BubbleService extends Service {
     // panel
     private LinearLayout panel;
     private WindowManager.LayoutParams pp;
-    private boolean panelShown, panelFocusable;
-    private EditText arEdit;
-    private TextView statusTv, enTv, backTv, noteTv;
-    private LinearLayout resultBox, incomingBox;
-    private String lastEnglish = "";
-    private String lastIncoming = "";   // last message from the other person (context for replies)
+    private boolean panelShown, panelFocusable, minimized;
     private ScrollView bodyScroll;
-    private boolean minimized;
-    private TextView minBtn;
+    private TextView minBtn, statusTv;
 
-    // banner for incoming messages
-    private TextView banner;
-    private WindowManager.LayoutParams banp;
-    private boolean bannerShown;
-    private final Runnable hideBanner = new Runnable() { @Override public void run() { removeBanner(); } };
+    private EditText arEdit, enEdit;
+    private Button recBtn;
+    private LinearLayout arResult, enResult;
+    private TextView enOut, backOut, arNote, arOut, enNote;
+    private String lastEnglish = "", lastArabic = "", lastIncoming = "";
 
-    // speech
+    // continuous speech
     private SpeechRecognizer sr;
-    private boolean listening;
+    private boolean wantRec, session;
+    private final StringBuilder heard = new StringBuilder();
     private String partial = "";
-    private TextToSpeech tts;
-    private boolean ttsReady;
+    private int errorsInRow;
+    private AudioManager am;
+    private boolean muted;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -89,32 +88,25 @@ public class BubbleService extends Service {
         super.onCreate();
         instance = this;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        am = (AudioManager) getSystemService(AUDIO_SERVICE);
         startFg();
         buildBubble();
         buildPanel();
-        tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
-            @Override public void onInit(int s) {
-                if (s == TextToSpeech.SUCCESS) { tts.setLanguage(Locale.US); ttsReady = true; }
-            }
-        });
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) stopSelf();
         return START_NOT_STICKY;
     }
 
     @Override public void onDestroy() {
         instance = null;
+        wantRec = false;
         h.removeCallbacksAndMessages(null);
+        mute(false);
         safeRemove(bubble);
         if (panelShown) safeRemove(panel);
-        if (bannerShown) safeRemove(banner);
         if (sr != null) { try { sr.destroy(); } catch (Exception ignored) {} }
-        if (tts != null) tts.shutdown();
         super.onDestroy();
     }
 
@@ -126,14 +118,11 @@ public class BubbleService extends Service {
     private void startFg() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(CH, "فقاعة الترجمة", NotificationManager.IMPORTANCE_LOW);
-            nm.createNotificationChannel(ch);
+            nm.createNotificationChannel(new NotificationChannel(CH, "فقاعة الترجمة", NotificationManager.IMPORTANCE_LOW));
         }
         int piFlags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
-        PendingIntent stop = PendingIntent.getService(this, 1,
-                new Intent(this, BubbleService.class).setAction(ACTION_STOP), piFlags);
-        PendingIntent open = PendingIntent.getActivity(this, 2,
-                new Intent(this, MainActivity.class), piFlags);
+        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, BubbleService.class).setAction(ACTION_STOP), piFlags);
+        PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class), piFlags);
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CH) : new Notification.Builder(this);
         nb.setSmallIcon(android.R.drawable.ic_btn_speak_now)
           .setContentTitle("MHM Translate يعمل")
@@ -143,8 +132,7 @@ public class BubbleService extends Service {
           .addAction(android.R.drawable.ic_menu_close_clear_cancel, "إيقاف", stop);
         Notification n = nb.build();
         if (Build.VERSION.SDK_INT >= 30) {
-            int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            try { startForeground(7, n, type); }
+            try { startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE); }
             catch (Exception e) { startForeground(7, n); }
         } else {
             startForeground(7, n);
@@ -183,12 +171,12 @@ public class BubbleService extends Service {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextSize(13);
+        b.setTextSize(14);
         b.setTextColor(Color.WHITE);
         b.setBackground(rounded(bg, 10));
         b.setPadding(dp(6), 0, dp(6), 0);
         b.setMinHeight(0);
-        b.setMinimumHeight(dp(40));
+        b.setMinimumHeight(dp(42));
         b.setOnClickListener(l);
         return b;
     }
@@ -197,14 +185,62 @@ public class BubbleService extends Service {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         for (View v : vs) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+            lp.setMargins(dp(3), dp(4), dp(3), dp(4));
             r.addView(v, lp);
         }
         return r;
     }
 
+    private EditText field(String hint, boolean ltr) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setTextSize(16);
+        e.setTextColor(0xFF111111);
+        e.setHintTextColor(0xFF9E9E9E);
+        e.setBackground(rounded(0xFFF1F3F8, 10));
+        e.setPadding(dp(10), dp(8), dp(10), dp(8));
+        e.setMinLines(1);
+        e.setMaxLines(5);
+        e.setTextDirection(ltr ? View.TEXT_DIRECTION_ANY_RTL : View.TEXT_DIRECTION_ANY_RTL);
+        e.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v, MotionEvent ev) {
+                if (!panelFocusable) setPanelFocusable(true); // allow typing / pasting
+                return false;
+            }
+        });
+        return e;
+    }
+
+    private TextView outBox(int textColor, int bg, float size, boolean bold) {
+        TextView t = label("", textColor, size, bold);
+        t.setTextIsSelectable(true);
+        t.setBackground(rounded(bg, 10));
+        t.setPadding(dp(10), dp(8), dp(10), dp(8));
+        return t;
+    }
+
+    private View spacer(int hh) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(hh)));
+        return v;
+    }
+
+    private View divider() {
+        View v = new View(this);
+        v.setBackgroundColor(0xFFE0E0E0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        lp.setMargins(0, dp(10), 0, dp(8));
+        v.setLayoutParams(lp);
+        return v;
+    }
+
     private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
+
+    private void status(String s) {
+        statusTv.setText(s);
+        statusTv.setVisibility(TextUtils.isEmpty(s) || minimized ? View.GONE : View.VISIBLE);
+    }
 
     // ------------------------------------------------------------------ bubble
     private void buildBubble() {
@@ -217,7 +253,7 @@ public class BubbleService extends Service {
         bubbleBg.setColor(0xFF1F4FD1);
         bubbleBg.setStroke(dp(2), Color.WHITE);
         bubble.setBackground(bubbleBg);
-        if (Build.VERSION.SDK_INT >= 21) bubble.setElevation(dp(6));
+        bubble.setElevation(dp(6));
 
         bp = new WindowManager.LayoutParams(dp(58), dp(58), ovType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
@@ -232,7 +268,7 @@ public class BubbleService extends Service {
                     if (drag) return;
                     longDone = true;
                     showPanel();
-                    translateClipboard();
+                    pasteAndTranslate();
                 }
             };
             @Override public boolean onTouch(View v, MotionEvent e) {
@@ -252,7 +288,7 @@ public class BubbleService extends Service {
                     case MotionEvent.ACTION_UP:
                         h.removeCallbacks(longPress);
                         if (drag) Prefs.setBubble(BubbleService.this, bp.x, bp.y);
-                        else if (!longDone) onBubbleTap();
+                        else if (!longDone) { showPanel(); toggleRecording(); }
                         return true;
                     case MotionEvent.ACTION_CANCEL:
                         h.removeCallbacks(longPress);
@@ -264,39 +300,33 @@ public class BubbleService extends Service {
         wm.addView(bubble, bp);
     }
 
-    private void setBubbleRecording(boolean rec) {
-        bubbleBg.setColor(rec ? 0xFFD32F2F : 0xFF1F4FD1);
-        bubble.setText(rec ? "⏹" : "🎙");
-    }
-
-    private void onBubbleTap() {
-        if (listening) {
-            try { sr.stopListening(); } catch (Exception ignored) {}
-            status("⏳ جاري المعالجة...");
-            return;
-        }
-        showPanel();
-        startListening();
-    }
-
     // ------------------------------------------------------------------ panel
     private void buildPanel() {
         panel = new LinearLayout(this) {
             @Override public boolean dispatchKeyEvent(KeyEvent e) {
                 if (e.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-                    if (e.getAction() == KeyEvent.ACTION_UP) hidePanel();
+                    if (e.getAction() == KeyEvent.ACTION_UP) {
+                        if (panelFocusable) setPanelFocusable(false); else hidePanel();
+                    }
                     return true;
                 }
                 return super.dispatchKeyEvent(e);
             }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_OUTSIDE) {   // tapped the app behind → give it focus back
+                    if (panelFocusable) setPanelFocusable(false);
+                    return false;
+                }
+                return super.onTouchEvent(e);
+            }
         };
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(rounded(0xFFFFFFFF, 18));
-        panel.setPadding(dp(12), dp(10), dp(12), dp(10));
-        if (Build.VERSION.SDK_INT >= 21) panel.setElevation(dp(10));
+        panel.setPadding(dp(12), dp(8), dp(12), dp(10));
+        panel.setElevation(dp(10));
         panel.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
-        // header
+        // ---- header (drag to move)
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -308,7 +338,6 @@ public class BubbleService extends Service {
         minBtn = headBtn("➖", new View.OnClickListener() { @Override public void onClick(View v) { toggleMinimize(); } });
         head.addView(minBtn);
         head.addView(headBtn("✕", new View.OnClickListener() { @Override public void onClick(View v) { hidePanel(); } }));
-        // drag the window by its title bar
         head.setOnTouchListener(new View.OnTouchListener() {
             float sx, sy; int ox, oy;
             @Override public boolean onTouch(View v, MotionEvent e) {
@@ -330,87 +359,76 @@ public class BubbleService extends Service {
         panel.addView(head);
 
         statusTv = label("", 0xFF666666, 12, false);
+        statusTv.setSingleLine(true);
+        statusTv.setEllipsize(TextUtils.TruncateAt.END);
+        statusTv.setVisibility(View.GONE);
         panel.addView(statusTv);
 
         final int maxH = (int) (screenH() * 0.62f);
-        ScrollView sv = new ScrollView(this) {
+        bodyScroll = new ScrollView(this) {
             @Override protected void onMeasure(int w, int hs) {
                 super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
             }
         };
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        sv.addView(body);
-        bodyScroll = sv;
-        panel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bodyScroll.addView(body);
+        panel.addView(bodyScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // what I said (editable)
-        body.addView(label("🗣 قلتَ (يمكنك التعديل):", 0xFF333333, 12, true));
-        arEdit = new EditText(this);
-        arEdit.setTextSize(16);
-        arEdit.setTextColor(0xFF111111);
-        arEdit.setBackground(rounded(0xFFF1F3F8, 10));
-        arEdit.setPadding(dp(10), dp(8), dp(10), dp(8));
-        arEdit.setMinLines(1);
-        arEdit.setMaxLines(4);
-        arEdit.setTextDirection(View.TEXT_DIRECTION_ANY_RTL);
-        arEdit.setOnTouchListener(new View.OnTouchListener() {
-            @Override public boolean onTouch(View v, MotionEvent e) {
-                if (!panelFocusable) setPanelFocusable(true);
-                return false;
-            }
-        });
+        // ===== Section 1: Arabic → English
+        body.addView(label("🎙 عربي ← إنجليزي", 0xFF1F4FD1, 14, true));
+        arEdit = field("تكلم بالضغط على 🎙 أو اكتب بالعربي هنا", false);
         body.addView(arEdit);
+        recBtn = btn("🎙 ابدأ التسجيل", 0xFFD32F2F, new View.OnClickListener() { @Override public void onClick(View v) { toggleRecording(); } });
+        body.addView(row(recBtn,
+                btn("🔄 ترجم", 0xFF1565C0, new View.OnClickListener() { @Override public void onClick(View v) { translateArabic(arEdit.getText().toString()); } })));
 
-        // result box
-        resultBox = new LinearLayout(this);
-        resultBox.setOrientation(LinearLayout.VERTICAL);
-        resultBox.setVisibility(View.GONE);
-        body.addView(resultBox);
+        arResult = new LinearLayout(this);
+        arResult.setOrientation(LinearLayout.VERTICAL);
+        arResult.setVisibility(View.GONE);
+        body.addView(arResult);
+        arResult.addView(label("🇬🇧 بالإنجليزي:", 0xFF333333, 12, true));
+        enOut = outBox(0xFF0D2E8A, 0xFFE8EEFF, 18, true);
+        enOut.setTextDirection(View.TEXT_DIRECTION_LTR);
+        arResult.addView(enOut);
+        arResult.addView(spacer(4));
+        arResult.addView(label("🔁 المعنى بالعربي (للتأكد):", 0xFF333333, 12, true));
+        backOut = outBox(0xFF1B5E20, 0xFFE9F7EC, 15, false);
+        arResult.addView(backOut);
+        arNote = label("", 0xFFB45309, 11, false);
+        arNote.setPadding(0, dp(2), 0, 0);
+        arResult.addView(arNote);
+        Button copyEn = btn("📋 نسخ الإنجليزي", 0xFF2E7D32, new View.OnClickListener() {
+            @Override public void onClick(View v) { copy(lastEnglish); toast("تم النسخ ✅ — الصقه في المحادثة"); }
+        });
+        arResult.addView(row(copyEn));
 
-        resultBox.addView(spacer(6));
-        resultBox.addView(label("🇬🇧 بالإنجليزي:", 0xFF333333, 12, true));
-        enTv = label("", 0xFF0D2E8A, 18, true);
-        enTv.setTextIsSelectable(true);
-        enTv.setBackground(rounded(0xFFE8EEFF, 10));
-        enTv.setPadding(dp(10), dp(8), dp(10), dp(8));
-        enTv.setTextDirection(View.TEXT_DIRECTION_LTR);
-        resultBox.addView(enTv);
+        body.addView(divider());
 
-        resultBox.addView(spacer(6));
-        resultBox.addView(label("🔁 المعنى بالعربي (للتأكد):", 0xFF333333, 12, true));
-        backTv = label("", 0xFF1B5E20, 15, false);
-        backTv.setBackground(rounded(0xFFE9F7EC, 10));
-        backTv.setPadding(dp(10), dp(8), dp(10), dp(8));
-        resultBox.addView(backTv);
-
-        noteTv = label("", 0xFFB45309, 12, false);
-        noteTv.setPadding(0, dp(4), 0, 0);
-        resultBox.addView(noteTv);
-
-        resultBox.addView(row(
-                btn("✔ ضعها في خانة الكتابة", 0xFF2E7D32, new View.OnClickListener() { @Override public void onClick(View v) { insert(false); } }),
-                btn("📤 ضع وأرسل", 0xFF1565C0, new View.OnClickListener() { @Override public void onClick(View v) { insert(true); } })));
-        resultBox.addView(row(
-                btn("📋 نسخ", 0xFF546E7A, new View.OnClickListener() { @Override public void onClick(View v) { copy(lastEnglish); toast("تم النسخ"); } }),
-                btn("🔊 استمع", 0xFF6A1B9A, new View.OnClickListener() { @Override public void onClick(View v) { speak(lastEnglish); } }),
-                btn("🔄 ترجم مجدداً", 0xFF8D6E63, new View.OnClickListener() { @Override public void onClick(View v) { translateArabic(arEdit.getText().toString()); } })));
-
-        body.addView(spacer(4));
+        // ===== Section 2: English → Arabic (paste)
+        body.addView(label("📋 إنجليزي ← عربي (لتفهم الرسالة)", 0xFF1F4FD1, 14, true));
+        enEdit = field("الصق هنا الرسالة الإنجليزية", true);
+        body.addView(enEdit);
         body.addView(row(
-                btn("🎙 تكلم", 0xFFD32F2F, new View.OnClickListener() { @Override public void onClick(View v) { startListening(); } }),
-                btn("✍ ترجم ما كتبته", 0xFF00838F, new View.OnClickListener() { @Override public void onClick(View v) { translateTyped(); } })));
-        body.addView(row(
-                btn("💬 ترجم رسائل الشاشة", 0xFF37474F, new View.OnClickListener() { @Override public void onClick(View v) { translateVisible(); } }),
-                btn("📋 ترجم المنسوخ", 0xFF5D4037, new View.OnClickListener() { @Override public void onClick(View v) { translateClipboard(); } })));
+                btn("📋 الصق وترجم", 0xFF5D4037, new View.OnClickListener() { @Override public void onClick(View v) { pasteAndTranslate(); } }),
+                btn("🔄 ترجم", 0xFF1565C0, new View.OnClickListener() { @Override public void onClick(View v) { translateEnglish(enEdit.getText().toString()); } })));
 
-        // incoming translations
-        incomingBox = new LinearLayout(this);
-        incomingBox.setOrientation(LinearLayout.VERTICAL);
-        body.addView(incomingBox);
+        enResult = new LinearLayout(this);
+        enResult.setOrientation(LinearLayout.VERTICAL);
+        enResult.setVisibility(View.GONE);
+        body.addView(enResult);
+        arOut = outBox(0xFF111111, 0xFFFFF8E1, 17, true);
+        enResult.addView(arOut);
+        enNote = label("", 0xFFB45309, 11, false);
+        enNote.setPadding(0, dp(2), 0, 0);
+        enResult.addView(enNote);
+        enResult.addView(row(btn("📋 نسخ العربي", 0xFF546E7A, new View.OnClickListener() {
+            @Override public void onClick(View v) { copy(lastArabic); toast("تم النسخ ✅"); }
+        })));
 
         pp = new WindowManager.LayoutParams(screenW() - dp(16), ViewGroup.LayoutParams.WRAP_CONTENT, ovType(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
                 PixelFormat.TRANSLUCENT);
         pp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         pp.x = Prefs.panelX(this);
@@ -422,7 +440,7 @@ public class BubbleService extends Service {
         TextView t = label(s, 0xFF37474F, 17, true);
         t.setGravity(Gravity.CENTER);
         t.setBackground(rounded(0xFFECEFF1, 8));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(36), dp(34));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(38), dp(36));
         lp.setMargins(dp(3), 0, dp(3), 0);
         t.setLayoutParams(lp);
         t.setOnClickListener(l);
@@ -444,12 +462,7 @@ public class BubbleService extends Service {
         bodyScroll.setVisibility(minimized ? View.GONE : View.VISIBLE);
         statusTv.setVisibility(minimized || TextUtils.isEmpty(statusTv.getText()) ? View.GONE : View.VISIBLE);
         minBtn.setText(minimized ? "➕" : "➖");
-    }
-
-    private View spacer(int h) {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(h)));
-        return v;
+        if (minimized && panelFocusable) setPanelFocusable(false);
     }
 
     private void setPanelFocusable(boolean f) {
@@ -465,20 +478,31 @@ public class BubbleService extends Service {
         panelFocusable = false;
         pp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         try { wm.addView(panel, pp); panelShown = true; } catch (Exception e) { toast("تعذّر فتح النافذة"); }
-        removeBanner();
         // keep the bubble above the panel
         try { wm.removeView(bubble); wm.addView(bubble, bp); } catch (Exception ignored) {}
     }
 
     public void hidePanel() {
-        if (listening) { try { sr.cancel(); } catch (Exception ignored) {} listening = false; setBubbleRecording(false); }
+        if (wantRec || session) cancelRecording();
         if (panelShown) { safeRemove(panel); panelShown = false; }
     }
 
-    private void status(String s) { statusTv.setText(s); statusTv.setVisibility(TextUtils.isEmpty(s) ? View.GONE : View.VISIBLE); }
+    // ------------------------------------------------------------------ continuous recording
+    // Android's recognizer stops after a short silence, so we restart it automatically
+    // and keep adding the text until YOU press stop.
 
-    // ------------------------------------------------------------------ speech
-    private void startListening() {
+    private void toggleRecording() {
+        if (wantRec) stopRecording(); else startRecording();
+    }
+
+    private void setRecUi(boolean rec) {
+        bubbleBg.setColor(rec ? 0xFFD32F2F : 0xFF1F4FD1);
+        bubble.setText(rec ? "⏹" : "🎙");
+        recBtn.setText(rec ? "⏹ إيقاف التسجيل" : "🎙 ابدأ التسجيل");
+        recBtn.setBackground(rounded(rec ? 0xFF424242 : 0xFFD32F2F, 10));
+    }
+
+    private void startRecording() {
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             status("❌ لا يوجد إذن الميكروفون — افتح التطبيق وامنحه الإذن");
             return;
@@ -487,6 +511,24 @@ public class BubbleService extends Service {
             status("❌ خدمة تحويل الصوت لنص غير متوفرة — ثبّت أو حدّث تطبيق Google");
             return;
         }
+        if (panelFocusable) setPanelFocusable(false);
+        wantRec = true;
+        session = true;
+        errorsInRow = 0;
+        heard.setLength(0);
+        partial = "";
+        arEdit.setText("");
+        arResult.setVisibility(View.GONE);
+        setRecUi(true);
+        mute(true);
+        status("🎙 أسجّل... تكلّم براحتك، واضغط ⏹ عندما تنتهي");
+        listenOnce();
+    }
+
+    private final Runnable listenRunnable = new Runnable() { @Override public void run() { listenOnce(); } };
+
+    private void listenOnce() {
+        if (!wantRec) return;
         if (sr == null) {
             sr = SpeechRecognizer.createSpeechRecognizer(this);
             sr.setRecognitionListener(listener);
@@ -497,16 +539,58 @@ public class BubbleService extends Service {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-JO");
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L);
-        partial = "";
-        arEdit.setText("");
-        resultBox.setVisibility(View.GONE);
-        listening = true;
-        setBubbleRecording(true);
-        status("🎙 تكلّم الآن بالعربي... (اضغط الفقاعة ⏹ للإنهاء)");
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10000L);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 10000L);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60000L);
         try { sr.startListening(i); }
-        catch (Exception e) { listening = false; setBubbleRecording(false); status("❌ تعذّر تشغيل الميكروفون"); }
+        catch (Exception e) { h.postDelayed(listenRunnable, 500); }
+    }
+
+    private void stopRecording() {
+        wantRec = false;
+        setRecUi(false);
+        status("⏳ جاري المعالجة...");
+        h.removeCallbacks(listenRunnable);
+        try { sr.stopListening(); } catch (Exception ignored) {}
+        // if the recognizer doesn't answer quickly, finish with what we have
+        h.postDelayed(finishRunnable, 2500);
+    }
+
+    private void cancelRecording() {
+        wantRec = false;
+        session = false;
+        h.removeCallbacks(listenRunnable);
+        h.removeCallbacks(finishRunnable);
+        try { if (sr != null) sr.cancel(); } catch (Exception ignored) {}
+        mute(false);
+        setRecUi(false);
+    }
+
+    private final Runnable finishRunnable = new Runnable() { @Override public void run() { finishRecording(); } };
+
+    private void finishRecording() {
+        if (!session) return;
+        session = false;
+        h.removeCallbacks(finishRunnable);
+        mute(false);
+        String text = currentText();
+        arEdit.setText(text);
+        if (text.isEmpty()) { status("لم أسمع كلاماً واضحاً — اضغط 🎙 وحاول مرة أخرى"); return; }
+        translateArabic(text);
+    }
+
+    private String currentText() {
+        String a = heard.toString().trim();
+        String p = partial == null ? "" : partial.trim();
+        return (a + (a.isEmpty() || p.isEmpty() ? "" : " ") + p).trim();
+    }
+
+    private void commitPartial(String t) {
+        if (!TextUtils.isEmpty(t)) {
+            if (heard.length() > 0) heard.append(' ');
+            heard.append(t.trim());
+        }
+        partial = "";
     }
 
     private final RecognitionListener listener = new RecognitionListener() {
@@ -514,215 +598,127 @@ public class BubbleService extends Service {
         @Override public void onBeginningOfSpeech() {}
         @Override public void onRmsChanged(float v) {}
         @Override public void onBufferReceived(byte[] b) {}
-        @Override public void onEndOfSpeech() { status("⏳ جاري المعالجة..."); }
+        @Override public void onEndOfSpeech() {}
         @Override public void onEvent(int t, Bundle b) {}
 
         @Override public void onPartialResults(Bundle b) {
             ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             if (l != null && !l.isEmpty() && !TextUtils.isEmpty(l.get(0))) {
                 partial = l.get(0);
-                arEdit.setText(partial);
+                arEdit.setText(currentText());
             }
         }
 
         @Override public void onResults(Bundle b) {
-            listening = false;
-            setBubbleRecording(false);
+            errorsInRow = 0;
             ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-            String t = (l != null && !l.isEmpty()) ? l.get(0) : partial;
-            if (TextUtils.isEmpty(t)) { status("لم أسمع كلاماً واضحاً — اضغط 🎙 وحاول مرة أخرى"); return; }
-            arEdit.setText(t);
-            translateArabic(t);
+            commitPartial((l != null && !l.isEmpty()) ? l.get(0) : partial);
+            arEdit.setText(currentText());
+            if (wantRec) h.postDelayed(listenRunnable, 120);   // keep listening
+            else finishRecording();
         }
 
         @Override public void onError(int code) {
-            listening = false;
-            setBubbleRecording(false);
-            if (!TextUtils.isEmpty(partial)) { translateArabic(partial); return; }
-            String m;
-            switch (code) {
-                case SpeechRecognizer.ERROR_NO_MATCH:
-                case SpeechRecognizer.ERROR_SPEECH_TIMEOUT: m = "لم أسمع كلاماً واضحاً — اضغط 🎙 وحاول مرة أخرى"; break;
-                case SpeechRecognizer.ERROR_NETWORK:
-                case SpeechRecognizer.ERROR_NETWORK_TIMEOUT: m = "❌ مشكلة إنترنت في تحويل الصوت"; break;
-                case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: m = "❌ لا يوجد إذن الميكروفون"; break;
-                case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
-                    try { sr.cancel(); } catch (Exception ignored) {}
-                    m = "الميكروفون مشغول — حاول مرة أخرى"; break;
-                default: m = "❌ خطأ في التعرف على الصوت (" + code + ")";
+            commitPartial(partial);
+            if (!wantRec) { finishRecording(); return; }
+            if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                cancelRecording();
+                status("❌ لا يوجد إذن الميكروفون");
+                return;
             }
-            status(m);
+            boolean silence = code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+            if (!silence && ++errorsInRow > 8) {
+                stopRecording();
+                status("❌ مشكلة في الميكروفون أو الإنترنت — تم إيقاف التسجيل");
+                return;
+            }
+            if (code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) { try { sr.cancel(); } catch (Exception ignored) {} }
+            boolean net = code == SpeechRecognizer.ERROR_NETWORK || code == SpeechRecognizer.ERROR_NETWORK_TIMEOUT;
+            h.postDelayed(listenRunnable, net ? 1200 : 200);   // silence or hiccup → keep listening
         }
     };
+
+    /** Hides the recognizer's start "beep" that would otherwise repeat on every automatic restart. */
+    private void mute(boolean on) {
+        if (Build.VERSION.SDK_INT < 23 || am == null || muted == on) return;
+        try {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, on ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE, 0);
+            muted = on;
+        } catch (Exception ignored) {}
+    }
 
     // ------------------------------------------------------------------ translate
     private void translateArabic(String text) {
         text = text == null ? "" : text.trim();
         if (text.isEmpty()) { status("لا يوجد نص للترجمة"); return; }
+        if (panelFocusable) setPanelFocusable(false);
         status("⏳ جاري الترجمة...");
         Tr.arToEn(this, text, lastIncoming, new Tr.Cb() {
             @Override public void done(Tr.Result r, String err) {
                 if (r == null) { status("❌ " + err); return; }
                 lastEnglish = r.main;
-                Tr.markMine(r.main);
-                enTv.setText(r.main);
-                backTv.setText(TextUtils.isEmpty(r.back) ? "—" : r.back);
-                String note = r.note;
-                noteTv.setText(TextUtils.isEmpty(note) ? "" : "⚠️ " + note);
-                noteTv.setVisibility(TextUtils.isEmpty(note) ? View.GONE : View.VISIBLE);
-                resultBox.setVisibility(View.VISIBLE);
-                status("✅ تمت الترجمة (" + r.engine + ") — راجع المعنى ثم اضغط «ضعها في خانة الكتابة» أو «نسخ»");
+                enOut.setText(r.main);
+                backOut.setText(TextUtils.isEmpty(r.back) ? "—" : r.back);
+                arNote.setText(TextUtils.isEmpty(r.note) ? "" : "⚠️ " + r.note);
+                arNote.setVisibility(TextUtils.isEmpty(r.note) ? View.GONE : View.VISIBLE);
+                arResult.setVisibility(View.VISIBLE);
+                status("✅ " + r.engine);
             }
         });
     }
 
-    private void insert(boolean send) {
-        if (TextUtils.isEmpty(lastEnglish)) return;
-        WaAccessibilityService a = WaAccessibilityService.instance;
-        if (a == null) {
-            copy(lastEnglish);
-            if (Prefs.hasWaHelper(this)) {
-                status("⚠️ خدمة «خانة الكتابة» غير مفعّلة (من إعدادات إمكانية الوصول) — تم النسخ، الصقها يدوياً");
-            } else {
-                hidePanel();
-                toast("✅ تم النسخ — اضغط مطولاً على خانة الكتابة في واتساب ← لصق");
+    private void translateEnglish(String text) {
+        text = text == null ? "" : text.trim();
+        if (text.isEmpty()) { status("الصق رسالة إنجليزية أولاً"); return; }
+        if (panelFocusable) setPanelFocusable(false);
+        lastIncoming = text;
+        status("⏳ جاري الترجمة...");
+        Tr.enToAr(this, text, new Tr.Cb() {
+            @Override public void done(Tr.Result r, String err) {
+                if (r == null) { status("❌ " + err); return; }
+                lastArabic = r.main;
+                arOut.setText(r.main);
+                enNote.setText(TextUtils.isEmpty(r.note) ? "" : "💡 " + r.note);
+                enNote.setVisibility(TextUtils.isEmpty(r.note) ? View.GONE : View.VISIBLE);
+                enResult.setVisibility(View.VISIBLE);
+                status("✅ " + r.engine);
             }
-            return;
-        }
-        if (a.insertText(lastEnglish, send)) {
-            hidePanel();
-            toast(send ? "تم الإرسال ✅" : "وُضعت في خانة الكتابة ✅");
-        } else {
-            copy(lastEnglish);
-            status("⚠️ لم أجد خانة كتابة مفتوحة — اضغط على خانة الكتابة في المحادثة أولاً. تم النسخ، الصقها يدوياً");
-        }
+        });
     }
 
-    private void translateTyped() {
-        WaAccessibilityService a = WaAccessibilityService.instance;
-        if (a == null) { status(Prefs.hasWaHelper(this) ? "⚠️ فعّل خدمة MHM في إمكانية الوصول أولاً" : "في النسخة الخفيفة: حدّد النص في واتساب واختر «ترجم MHM» من القائمة"); return; }
-        String t = a.entryText().trim();
-        if (t.isEmpty()) { status("خانة الكتابة فارغة — اكتب بالعربي في المحادثة ثم اضغط هنا"); return; }
-        if (Tr.isArabic(t)) {
-            arEdit.setText(t);
-            translateArabic(t);
-        } else {
-            translateIncoming(t, true);
-        }
-    }
-
-    private void translateVisible() {
-        WaAccessibilityService a = WaAccessibilityService.instance;
-        if (a == null) { status(Prefs.hasWaHelper(this) ? "⚠️ فعّل خدمة MHM في إمكانية الوصول أولاً" : "في النسخة الخفيفة: حدّد النص في واتساب واختر «ترجم MHM» من القائمة"); return; }
-        List<String> msgs = a.visibleIncomingEnglish(5);
-        if (msgs.isEmpty()) { status("لا توجد رسائل إنجليزية ظاهرة على الشاشة"); return; }
-        incomingBox.removeAllViews();
-        status("⏳ ترجمة " + msgs.size() + " رسائل...");
-        for (String m : msgs) translateIncoming(m, false);
-    }
-
-    private void translateClipboard() {
-        setPanelFocusable(true); // Android only lets the focused app read the clipboard
+    /** Reads the copied text (Android only allows this while our window has focus) and translates it. */
+    private void pasteAndTranslate() {
+        setPanelFocusable(true);
         h.postDelayed(new Runnable() {
             @Override public void run() {
                 String t = "";
                 try {
                     ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                     ClipData cd = cm.getPrimaryClip();
-                    if (cd != null && cd.getItemCount() > 0 && cd.getItemAt(0).getText() != null)
-                        t = cd.getItemAt(0).getText().toString().trim();
+                    if (cd != null && cd.getItemCount() > 0) {
+                        CharSequence cs = cd.getItemAt(0).coerceToText(BubbleService.this);
+                        if (cs != null) t = cs.toString().trim();
+                    }
                 } catch (Exception ignored) {}
-                setPanelFocusable(false); // give focus back to the chat app
-                if (t.isEmpty()) { status("الحافظة فارغة — انسخ رسالة أولاً، أو حدّد النص واختر «ترجم MHM»"); return; }
-                if (Tr.isArabic(t)) { arEdit.setText(t); translateArabic(t); }
-                else { incomingBox.removeAllViews(); translateIncoming(t, true); }
+                setPanelFocusable(false);
+                if (t.isEmpty()) {
+                    status("لم أستطع قراءة المنسوخ — اضغط مطولاً في الخانة واختر «لصق» ثم «ترجم»");
+                    return;
+                }
+                if (Tr.isArabic(t)) {
+                    arEdit.setText(t);
+                    translateArabic(t);
+                } else {
+                    enEdit.setText(t);
+                    translateEnglish(t);
+                }
             }
-        }, 200);
+        }, 250);
     }
 
-    /** English → Arabic, shown as a card in the panel. */
-    private void translateIncoming(final String en, final boolean single) {
-        lastIncoming = en;
-        if (single) status("⏳ جاري الترجمة...");
-        Tr.enToAr(this, en, new Tr.Cb() {
-            @Override public void done(Tr.Result r, String err) {
-                if (r == null) { status("❌ " + err); return; }
-                addIncomingCard(en, r);
-                status("✅ تمت الترجمة (" + r.engine + ")");
-            }
-        });
-    }
-
-    private void addIncomingCard(String en, Tr.Result r) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(0xFFFFF8E1, 10));
-        card.setPadding(dp(10), dp(8), dp(10), dp(8));
-        TextView e = label(en, 0xFF555555, 13, false);
-        e.setTextDirection(View.TEXT_DIRECTION_LTR);
-        card.addView(e);
-        TextView a = label(r.main, 0xFF111111, 16, true);
-        a.setTextIsSelectable(true);
-        card.addView(a);
-        if (!TextUtils.isEmpty(r.note)) card.addView(label("💡 " + r.note, 0xFFB45309, 12, false));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, dp(6), 0, 0);
-        incomingBox.addView(card, 0, lp);
-        while (incomingBox.getChildCount() > 8) incomingBox.removeViewAt(incomingBox.getChildCount() - 1);
-    }
-
-    // ------------------------------------------------------------------ automatic incoming translation
-    /** Called by the accessibility service when a new English message arrives in the open chat. */
-    public void onIncoming(final String en) {
-        lastIncoming = en;
-        Tr.enToAr(this, en, new Tr.Cb() {
-            @Override public void done(Tr.Result r, String err) {
-                if (r == null) return;
-                addIncomingCard(en, r);
-                if (!panelShown) showBanner(en, r);
-            }
-        });
-    }
-
-    private void showBanner(String en, Tr.Result r) {
-        if (banner == null) {
-            banner = new TextView(this);
-            banner.setTextColor(Color.WHITE);
-            banner.setTextSize(15);
-            banner.setBackground(rounded(0xEE1B2331, 14));
-            banner.setPadding(dp(14), dp(10), dp(14), dp(10));
-            banner.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { removeBanner(); showPanel(); }
-            });
-            banp = new WindowManager.LayoutParams(screenW() - dp(24), ViewGroup.LayoutParams.WRAP_CONTENT, ovType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                    PixelFormat.TRANSLUCENT);
-            banp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            banp.y = dp(30);
-        }
-        String shortEn = en.length() > 90 ? en.substring(0, 90) + "…" : en;
-        String txt = "💬 " + shortEn + "\n🇯🇴 " + r.main + (TextUtils.isEmpty(r.note) ? "" : "\n💡 " + r.note);
-        banner.setText(txt);
-        if (!bannerShown) {
-            try { wm.addView(banner, banp); bannerShown = true; } catch (Exception ignored) {}
-        }
-        h.removeCallbacks(hideBanner);
-        h.postDelayed(hideBanner, 12000);
-    }
-
-    private void removeBanner() {
-        h.removeCallbacks(hideBanner);
-        if (bannerShown) { safeRemove(banner); bannerShown = false; }
-    }
-
-    // ------------------------------------------------------------------ misc
     private void copy(String s) {
+        if (TextUtils.isEmpty(s)) return;
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         cm.setPrimaryClip(ClipData.newPlainText("MHM", s));
-    }
-
-    private void speak(String s) {
-        if (!ttsReady || TextUtils.isEmpty(s)) { toast("القارئ الصوتي غير جاهز"); return; }
-        tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "mhm");
     }
 }

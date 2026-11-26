@@ -62,16 +62,6 @@ public class ProcessTextActivity extends Activity {
                 finish();
             }
         }));
-        if (!readOnly && toEnglish) {
-            buttons.addView(btn("✔ استبدل النص", 0xFF2E7D32, new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    if (result.isEmpty()) return;
-                    Tr.markMine(result);
-                    setResult(RESULT_OK, new Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, result));
-                    finish();
-                }
-            }));
-        }
         buttons.addView(btn("إغلاق", 0xFF9E9E9E, new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         }));
@@ -81,14 +71,13 @@ public class ProcessTextActivity extends Activity {
                 if (isFinishing()) return;
                 if (r == null) { out.setText("❌ " + err); return; }
                 result = r.main;
-                if (toEnglish) Tr.markMine(r.main);
                 out.setText(r.main);
                 out.setTextDirection(toEnglish ? View.TEXT_DIRECTION_LTR : View.TEXT_DIRECTION_RTL);
                 if (!TextUtils.isEmpty(r.back)) back.setText("🔁 المعنى: " + r.back);
-                note.setText((TextUtils.isEmpty(r.note) ? "" : "💡 " + r.note + "\n") + "(" + r.engine + ")");
+                note.setText((TextUtils.isEmpty(r.note) ? "" : "💡 " + r.note + "\n") + "✅ " + r.engine);
             }
         };
-        if (toEnglish) Tr.arToEn(this, text, cb); else Tr.enToAr(this, text, cb);
+        if (toEnglish) Tr.arToEn(this, text, null, cb); else Tr.enToAr(this, text, cb);
     }
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }

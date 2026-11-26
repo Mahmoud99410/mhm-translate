@@ -2,6 +2,4 @@
 <resources>
     <string name="app_name">MHM Translate</string>
     <string name="process_label">ترجم MHM</string>
-    <string name="acc_label">MHM Translate — خانة الكتابة</string>
-    <string name="acc_desc">يسمح لـ MHM Translate بوضع الترجمة في خانة الكتابة في التطبيق المفتوح (واتساب، ماسنجر، إنستغرام...)، وبقراءة الرسائل الإنجليزية الظاهرة عند الضغط على «ترجم رسائل الشاشة». الترجمة التلقائية للرسائل الواردة تعمل في واتساب فقط. لا يحفظ ولا يرسل أي شيء إلا النص الذي تطلب ترجمته.</string>
 </resources>

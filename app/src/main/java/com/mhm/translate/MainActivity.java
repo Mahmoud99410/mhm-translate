@@ -17,8 +17,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.CheckBox;
-import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -31,10 +29,10 @@ import java.util.List;
 public class MainActivity extends Activity {
 
     private LinearLayout root;
-    private TextView stOverlay, stMic, stAcc, stNotif, stOffline, stKey, testOut;
+    private TextView stOverlay, stMic, stNotif, stOffline, testOut, srcSummary;
     private Button startBtn;
-    private EditText keyEdit, testIn, groqEdit;
-    private TextView stGroq;
+    private EditText testIn;
+    private final List<TextView> srcStatus = new ArrayList<>();
 
     @Override protected void onCreate(Bundle s) {
         super.onCreate(s);
@@ -86,6 +84,17 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private Button small(String s, int color, View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(13);
+        b.setBackground(rounded(color, 10));
+        b.setOnClickListener(l);
+        return b;
+    }
+
     private LinearLayout card(String title) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
@@ -121,50 +130,28 @@ public class MainActivity extends Activity {
         TextView h = text("MHM Translate", 26, 0xFF1F4FD1, true);
         h.setGravity(Gravity.CENTER);
         root.addView(h);
-        TextView sub = text("تكلّم بالعربي → إنجليزي عامي طبيعي، وترجمة الرسائل الإنجليزية للعربي — فوق أي تطبيق بدون الخروج منه", 14, 0xFF555555, false);
+        TextView sub = text("تكلّم بالعربي → إنجليزي عامي طبيعي، والصق أي رسالة إنجليزية لتفهمها — فوق أي تطبيق", 14, 0xFF555555, false);
         sub.setGravity(Gravity.CENTER);
         root.addView(sub);
 
-        // 1) Gemini key
-        LinearLayout k = card("1️⃣ مفتاح Gemini المجاني");
-        k.addView(text("احصل على مفتاح مجاني من Google AI Studio (تسجيل دخول بحساب جوجل ← Create API key) ثم الصقه هنا. بدون مفتاح سيعمل التطبيق بترجمة جوجل فقط.", 13, 0xFF555555, false));
-        k.addView(button("🔑 افتح صفحة المفتاح", 0xFF455A64, new View.OnClickListener() {
-            @Override public void onClick(View v) { open("https://aistudio.google.com/apikey"); }
-        }));
-        keyEdit = new EditText(this);
-        keyEdit.setHint("الصق المفتاح هنا (يبدأ بـ AIza...)");
-        keyEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        keyEdit.setSingleLine(true);
-        keyEdit.setText(Prefs.key(this));
-        keyEdit.setTextDirection(View.TEXT_DIRECTION_LTR);
-        k.addView(keyEdit);
-        k.addView(button("💾 حفظ واختبار المفتاح", 0xFF2E7D32, new View.OnClickListener() {
-            @Override public void onClick(View v) { saveAndTestKey(); }
-        }));
-        stKey = text("", 13, 0xFF333333, false);
-        k.addView(stKey);
+        startBtn = button("", 0xFFD32F2F, new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleBubble(); }
+        });
+        startBtn.setTextSize(18);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
+        slp.setMargins(0, dp(10), 0, dp(6));
+        root.addView(startBtn, slp);
 
-        // 1b) Groq (optional)
-        LinearLayout g = card("➕ مفتاح Groq المجاني (اختياري — لدقة أعلى عند انتهاء حصة Gemini)");
-        g.addView(text("ذكاء اصطناعي ثانٍ مجاني يُستخدم تلقائياً إذا انتهت حصة Gemini أو تعطّل، قبل اللجوء لترجمة جوجل. "
-                + "سجّل في console.groq.com ← API Keys ← Create API Key.", 13, 0xFF555555, false));
-        g.addView(button("🔑 افتح صفحة مفتاح Groq", 0xFF455A64, new View.OnClickListener() {
-            @Override public void onClick(View v) { open("https://console.groq.com/keys"); }
-        }));
-        groqEdit = new EditText(this);
-        groqEdit.setHint("الصق مفتاح Groq هنا (يبدأ بـ gsk_...)");
-        groqEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        groqEdit.setSingleLine(true);
-        groqEdit.setText(Prefs.groqKey(this));
-        groqEdit.setTextDirection(View.TEXT_DIRECTION_LTR);
-        g.addView(groqEdit);
-        g.addView(button("💾 حفظ واختبار مفتاح Groq", 0xFF2E7D32, new View.OnClickListener() {
-            @Override public void onClick(View v) { saveAndTestGroq(); }
-        }));
-        stGroq = text(Prefs.groqKey(this).isEmpty() ? "⚪ لا يوجد مفتاح (اختياري)" : "✅ يوجد مفتاح محفوظ", 13, 0xFF333333, false);
-        g.addView(stGroq);
+        // ---- 1) translation sources
+        LinearLayout src = card("1️⃣ مصادر الترجمة المجانية");
+        src.addView(text("أضف مفتاحاً واحداً على الأقل، وكلما أضفت أكثر لن تتوقف الترجمة أبداً: "
+                + "التطبيق يبدأ بالأدق، وإذا انتهت الحصة المجانية لمصدر ينتقل تلقائياً للذي بعده بدون أن يزعجك. "
+                + "كل المصادر مجانية، وكل واحد يحتاج تسجيل دخول ثم «إنشاء مفتاح» ونسخه ولصقه هنا.", 13, 0xFF555555, false));
+        srcSummary = text("", 14, 0xFF1B5E20, true);
+        src.addView(srcSummary);
+        for (int i = 0; i < Tr.SOURCES.length; i++) addSource(src, Tr.SOURCES[i], i + 1);
 
-        // 2) permissions
+        // ---- 2) permissions
         LinearLayout p = card("2️⃣ الأذونات");
         stOverlay = permRow(p, "الظهور فوق التطبيقات (للفقاعة)", new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -172,34 +159,16 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
             }
         });
-        stMic = permRow(p, "الميكروفون (للتكلم)", new View.OnClickListener() {
+        stMic = permRow(p, "الميكروفون (للتسجيل)", new View.OnClickListener() {
             @Override public void onClick(View v) { askRuntime(); }
-        });
-        stAcc = permRow(p, "خانة الكتابة (إمكانية الوصول)", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Toast.makeText(MainActivity.this, "اختر «MHM Translate — خانة الكتابة» وفعّله", Toast.LENGTH_LONG).show();
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            }
         });
         stNotif = permRow(p, "الإشعارات", new View.OnClickListener() {
             @Override public void onClick(View v) { askRuntime(); }
         });
-        if (!Prefs.hasWaHelper(this)) {
-            ((View) stAcc.getParent()).setVisibility(View.GONE);
-            p.addView(text("ℹ️ هذه النسخة الخفيفة: الترجمة تُنسخ وتلصقها أنت في واتساب. لترجمة رسالة وصلتك: حدّدها واختر «ترجم MHM». "
-                    + "ولتحويل ما كتبته بالعربي: حدّده في خانة الكتابة ← «ترجم MHM» ← «استبدل النص».", 12, 0xFF666666, false));
-        } else
-        p.addView(text("ℹ️ خدمة «خانة الكتابة» تسمح بوضع الترجمة مباشرة في خانة الكتابة في أي تطبيق (واتساب، ماسنجر، إنستغرام...)، وبترجمة رسائل الشاشة بدون نسخ، وبالترجمة التلقائية للرسائل الواردة في واتساب. "
-                + "إذا ظهرت رسالة «إعداد محظور» على أندرويد 13 أو أحدث: افتح «معلومات التطبيق» ← النقاط الثلاث ⋮ ← «السماح بالإعدادات المحظورة» ثم فعّل الخدمة.", 12, 0xFF666666, false));
-        p.addView(button("⚙️ معلومات التطبيق", 0xFF607D8B, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
-            }
-        }));
 
-        // 3) offline
-        LinearLayout o = card("3️⃣ ترجمة جوجل بدون إنترنت (احتياطي)");
-        o.addView(text("تُستخدم تلقائياً إذا انتهت حصة Gemini المجانية أو انقطع الإنترنت. حجمها تقريباً 60 ميغا — يُفضّل التنزيل على الواي فاي.", 13, 0xFF555555, false));
+        // ---- 3) offline
+        LinearLayout o = card("3️⃣ ترجمة جوجل بدون إنترنت (آخر احتياط)");
+        o.addView(text("تُستخدم فقط إذا لم يتوفر أي مصدر من الأعلى (لا إنترنت أو انتهت كل الحصص). دقتها أقل. حجمها تقريباً 60 ميغا — يُفضّل التنزيل على الواي فاي.", 13, 0xFF555555, false));
         stOffline = text("", 14, 0xFF333333, false);
         o.addView(stOffline);
         o.addView(button("⬇️ تنزيل ترجمة جوجل بدون إنترنت", 0xFF6D4C41, new View.OnClickListener() {
@@ -213,27 +182,7 @@ public class MainActivity extends Activity {
             }
         }));
 
-        // 4) options
-        LinearLayout opt = card("4️⃣ الخيارات");
-        final CheckBox auto = new CheckBox(this);
-        auto.setText("ترجمة الرسائل الإنجليزية الواردة في واتساب تلقائياً (تظهر أعلى الشاشة)");
-        auto.setChecked(Prefs.autoIncoming(this));
-        auto.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton b, boolean c) { Prefs.setAutoIncoming(MainActivity.this, c); }
-        });
-        if (Prefs.hasWaHelper(this)) opt.addView(auto);
-        else opt.addView(text("الترجمة التلقائية للرسائل الواردة متوفرة في النسخة الكاملة فقط.", 13, 0xFF666666, false));
-
-        // 5) start
-        startBtn = button("", 0xFFD32F2F, new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleBubble(); }
-        });
-        startBtn.setTextSize(18);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
-        slp.setMargins(0, dp(12), 0, dp(6));
-        root.addView(startBtn, slp);
-
-        // 6) quick test
+        // ---- quick test
         LinearLayout t = card("🧪 تجربة سريعة");
         testIn = new EditText(this);
         testIn.setHint("اكتب جملة عربية أو إنجليزية");
@@ -247,29 +196,94 @@ public class MainActivity extends Activity {
 
         LinearLayout help = card("📖 طريقة الاستخدام");
         help.addView(text(
-                "• اضغط الفقاعة 🎙 وتكلّم بالعربي، ثم اضغطها ⏹ أو اسكت قليلاً.\n"
-              + "• تظهر نافذة صغيرة: ما قلته (يمكنك تعديله)، الترجمة الإنجليزية العامية، ومعناها بالعربي للتأكد.\n"
-              + "• «ضعها في خانة الكتابة» تضع الجملة في خانة الكتابة في التطبيق المفتوح، و«ضع وأرسل» ترسلها، و«نسخ» تنسخها.\n"
+                "• اضغط الفقاعة 🎙 وتكلّم بالعربي براحتك — التسجيل لا يتوقف حتى تضغط الفقاعة ⏹ مرة أخرى.\n"
+              + "• تظهر الترجمة الإنجليزية العامية، ومعناها بالعربي للتأكد، ثم اضغط «نسخ الإنجليزي» والصقه في المحادثة.\n"
+              + "• يمكنك تعديل النص العربي ثم الضغط على «ترجم».\n"
+              + "• لفهم رسالة إنجليزية: انسخها ثم اضغط مطولاً على الفقاعة، أو اضغط «الصق وترجم» في النافذة.\n"
               + "• حرّك النافذة بسحب شريط العنوان ⠿، أو اضغط ⬆ / ⬇ لرفعها أو إنزالها، و➖ لتصغيرها حتى تقرأ ما خلفها.\n"
-              + "• انسخ أي نص ثم اضغط مطولاً على الفقاعة ← يترجمه فوراً (أو زر «ترجم المنسوخ»).\n"
-              + "• «ترجم رسائل الشاشة» يترجم الرسائل الإنجليزية الظاهرة بدون نسخ.\n"
-              + "• «ترجم ما كتبته» يترجم ما كتبته بالعربي في خانة الكتابة.\n"
-              + "• في واتساب: الرسائل الإنجليزية الواردة تُترجم تلقائياً في شريط أعلى الشاشة.\n"
-              + "• يمكنك أيضاً تحديد أي نص واختيار «ترجم MHM» من القائمة.\n"
+              + "• يمكنك أيضاً تحديد أي نص في أي تطبيق واختيار «ترجم MHM» من القائمة.\n"
               + "• اسحب الفقاعة لتغيير مكانها. للإيقاف: من الإشعار ← إيقاف.\n"
-              + "• ملاحظة: النصوص التي تطلب ترجمتها تُرسل إلى Google (Gemini) أو Groq لترجمتها.", 14, 0xFF333333, false));
+              + "• ملاحظة: النص الذي تطلب ترجمته يُرسل لمصدر الترجمة الذي أضفت مفتاحه.", 14, 0xFF333333, false));
+    }
+
+    private void addSource(LinearLayout parent, final Tr.Src s, int n) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(rounded(0xFFF4F6FB, 12));
+        box.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(6), 0, dp(6));
+        box.setLayoutParams(lp);
+
+        box.addView(text(n + ". " + s.name, 15, 0xFF111111, true));
+        box.addView(text(s.info, 12, 0xFF555555, false));
+
+        final EditText key = new EditText(this);
+        key.setHint("الصق المفتاح هنا (" + s.keyHint + ")");
+        key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        key.setSingleLine(true);
+        key.setTextSize(14);
+        key.setText(Prefs.srcKey(this, s.id));
+        key.setTextDirection(View.TEXT_DIRECTION_LTR);
+        box.addView(key);
+
+        final TextView st = text("", 12, 0xFF333333, false);
+        st.setTag(s.id);
+        srcStatus.add(st);
+
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        bl.setMargins(dp(3), dp(4), dp(3), dp(4));
+        r.addView(small("🔑 احصل على مفتاح", 0xFF455A64, new View.OnClickListener() {
+            @Override public void onClick(View v) { open(s.keyUrl); }
+        }), bl);
+        LinearLayout.LayoutParams bl2 = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        bl2.setMargins(dp(3), dp(4), dp(3), dp(4));
+        r.addView(small("💾 حفظ واختبار", 0xFF2E7D32, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String k = key.getText().toString().trim();
+                Prefs.setSrcKey(MainActivity.this, s.id, k);
+                updateSummary();
+                if (k.isEmpty()) { st.setText("⚪ لا يوجد مفتاح"); return; }
+                st.setText("⏳ جاري الاختبار...");
+                Tr.testSource(MainActivity.this, s.id, new Tr.Cb() {
+                    @Override public void done(Tr.Result res, String err) {
+                        if (res == null) { st.setText("❌ " + err); return; }
+                        st.setText("✅ يعمل — مثال: «هلا كيفك؟ بدي أحكي معك بكرا إذا فاضي» ← " + res.main);
+                    }
+                });
+            }
+        }), bl2);
+        box.addView(r);
+        box.addView(st);
+        parent.addView(box);
+    }
+
+    private void updateSummary() {
+        int n = 0;
+        for (Tr.Src s : Tr.SOURCES) if (!Prefs.srcKey(this, s.id).isEmpty()) n++;
+        srcSummary.setText(n == 0 ? "⚠️ لم تضف أي مفتاح بعد — الترجمة ستكون من جوجل بدون إنترنت (أقل دقة)"
+                : "✅ عدد المصادر المفعّلة: " + n + " من " + Tr.SOURCES.length);
+        srcSummary.setTextColor(n == 0 ? 0xFFC62828 : 0xFF1B5E20);
     }
 
     private void refresh() {
         boolean ov = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
         boolean mic = Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-        boolean acc = accEnabled();
         boolean notif = Build.VERSION.SDK_INT < 33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
         set(stOverlay, ov); set(stMic, mic); set(stNotif, notif);
-        if (Prefs.hasWaHelper(this)) set(stAcc, acc);
         stOffline.setText(Prefs.offlineReady(this) ? "✅ جاهزة" : "⚪ غير منزّلة بعد");
-        if (TextUtils.isEmpty(stKey.getText()))
-            stKey.setText(Prefs.key(this).isEmpty() ? "⚪ لا يوجد مفتاح" : "✅ يوجد مفتاح محفوظ");
+        long now = System.currentTimeMillis();
+        for (TextView st : srcStatus) {
+            String cur = st.getText().toString();
+            if (cur.startsWith("❌") || cur.startsWith("✅ يعمل") || cur.startsWith("⏳")) continue; // keep test results
+            String id = (String) st.getTag();
+            if (Prefs.srcKey(this, id).isEmpty()) st.setText("⚪ لا يوجد مفتاح");
+            else if (Prefs.coolUntil(this, id) > now) st.setText("💤 انتهت حصته مؤقتاً — يعود تلقائياً بعد قليل");
+            else st.setText("✅ محفوظ");
+        }
+        updateSummary();
         boolean running = BubbleService.instance != null;
         startBtn.setText(running ? "⏹ إيقاف الفقاعة" : "▶️ تشغيل فقاعة الترجمة");
         startBtn.setBackground(rounded(running ? 0xFF757575 : 0xFFD32F2F, 12));
@@ -279,12 +293,6 @@ public class MainActivity extends Activity {
         t.setText((ok ? "✅ " : "❌ ") + t.getTag());
         View b = ((ViewGroup) t.getParent()).getChildAt(1);
         b.setVisibility(ok ? View.INVISIBLE : View.VISIBLE);
-    }
-
-    private boolean accEnabled() {
-        if (WaAccessibilityService.instance != null) return true;
-        String s = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        return s != null && s.contains(getPackageName() + "/");
     }
 
     private void askRuntime() {
@@ -325,37 +333,9 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "تعذّر التشغيل: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
-        if (Prefs.hasWaHelper(this) && !accEnabled())
-            Toast.makeText(this, "الفقاعة تعمل ✅ — فعّل «خانة الكتابة» ليتم وضع الترجمة في المحادثة مباشرة", Toast.LENGTH_LONG).show();
+        if (!Tr.anyKey(this))
+            Toast.makeText(this, "الفقاعة تعمل ✅ — أضف مفتاح مصدر ترجمة واحد على الأقل لترجمة أدق", Toast.LENGTH_LONG).show();
         startBtn.postDelayed(new Runnable() { @Override public void run() { refresh(); } }, 300);
-    }
-
-    private void saveAndTestKey() {
-        String key = keyEdit.getText().toString().trim();
-        Prefs.setKey(this, key);
-        Prefs.setModel(this, Prefs.DEFAULT_MODEL);
-        if (key.isEmpty()) { stKey.setText("⚪ تم حذف المفتاح — سيُستخدم مترجم جوجل"); return; }
-        stKey.setText("⏳ جاري الاختبار...");
-        Tr.testEngine(this, false, new Tr.Cb() {
-            @Override public void done(Tr.Result r, String err) {
-                if (r == null) { stKey.setText("❌ " + err); return; }
-                stKey.setText("✅ المفتاح يعمل (" + r.engine + ")\nمثال: «هلا كيفك؟ بدي أحكي معك بكرا إذا فاضي» ← " + r.main);
-            }
-        });
-    }
-
-    private void saveAndTestGroq() {
-        String key = groqEdit.getText().toString().trim();
-        Prefs.setGroqKey(this, key);
-        Prefs.setGroqModel(this, Prefs.DEFAULT_GROQ_MODEL);
-        if (key.isEmpty()) { stGroq.setText("⚪ لا يوجد مفتاح (اختياري)"); return; }
-        stGroq.setText("⏳ جاري الاختبار...");
-        Tr.testEngine(this, true, new Tr.Cb() {
-            @Override public void done(Tr.Result r, String err) {
-                if (r == null) { stGroq.setText("❌ " + err); return; }
-                stGroq.setText("✅ المفتاح يعمل (" + r.engine + ")\nمثال ← " + r.main);
-            }
-        });
     }
 
     private void quickTest() {
@@ -369,21 +349,14 @@ public class MainActivity extends Activity {
                 sb.append(r.main);
                 if (!TextUtils.isEmpty(r.back)) sb.append("\n\n🔁 المعنى: ").append(r.back);
                 if (!TextUtils.isEmpty(r.note)) sb.append("\n\n💡 ").append(r.note);
-                sb.append("\n\n(").append(r.engine).append(")");
+                sb.append("\n\n✅ ").append(r.engine);
                 testOut.setText(sb.toString());
             }
         };
-        if (Tr.isArabic(t)) Tr.arToEn(this, t, cb); else Tr.enToAr(this, t, cb);
+        if (Tr.isArabic(t)) Tr.arToEn(this, t, null, cb); else Tr.enToAr(this, t, cb);
     }
 
     private void open(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
-    }
-
-    private void openWhatsApp() {
-        Intent i = getPackageManager().getLaunchIntentForPackage("com.whatsapp");
-        if (i == null) i = getPackageManager().getLaunchIntentForPackage("com.whatsapp.w4b");
-        if (i != null) startActivity(i);
-        else Toast.makeText(this, "واتساب غير مثبت", Toast.LENGTH_SHORT).show();
     }
 }
