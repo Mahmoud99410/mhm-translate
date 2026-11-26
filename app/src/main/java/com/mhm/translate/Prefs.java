@@ -27,5 +27,15 @@ public final class Prefs {
     public static int bubbleY(Context c, int def) { return p(c).getInt("by", def); }
     public static void setBubble(Context c, int x, int y) { p(c).edit().putInt("bx", x).putInt("by", y).apply(); }
 
+    /** true in the full edition (WhatsApp accessibility helper included), false in Lite. */
+    public static boolean hasWaHelper(Context c) {
+        try {
+            c.getPackageManager().getServiceInfo(new android.content.ComponentName(c, WaAccessibilityService.class), 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private Prefs() {}
 }

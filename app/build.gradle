@@ -14,6 +14,17 @@ android {
         targetSdk 34
         versionCode runNo
         versionName "1.0.${runNo}"
+        ndk {
+            // phones only — keeps the APK small
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+    }
+
+    // full = with WhatsApp accessibility helper, lite = without it (installs even when Play Protect blocks accessibility apps)
+    flavorDimensions 'edition'
+    productFlavors {
+        full { dimension 'edition' }
+        lite { dimension 'edition' }
     }
 
     signingConfigs {

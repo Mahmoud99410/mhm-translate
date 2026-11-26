@@ -163,6 +163,11 @@ public class MainActivity extends Activity {
         stNotif = permRow(p, "الإشعارات", new View.OnClickListener() {
             @Override public void onClick(View v) { askRuntime(); }
         });
+        if (!Prefs.hasWaHelper(this)) {
+            ((View) stAcc.getParent()).setVisibility(View.GONE);
+            p.addView(text("ℹ️ هذه النسخة الخفيفة: الترجمة تُنسخ وتلصقها أنت في واتساب. لترجمة رسالة وصلتك: حدّدها واختر «ترجم MHM». "
+                    + "ولتحويل ما كتبته بالعربي: حدّده في خانة الكتابة ← «ترجم MHM» ← «استبدل النص».", 12, 0xFF666666, false));
+        } else
         p.addView(text("ℹ️ خدمة واتساب تسمح بوضع الترجمة في خانة الكتابة وإرسالها، وبترجمة الرسائل الواردة تلقائياً. "
                 + "إذا ظهرت رسالة «إعداد محظور» على أندرويد 13 أو أحدث: افتح «معلومات التطبيق» ← النقاط الثلاث ⋮ ← «السماح بالإعدادات المحظورة» ثم فعّل الخدمة.", 12, 0xFF666666, false));
         p.addView(button("⚙️ معلومات التطبيق", 0xFF607D8B, new View.OnClickListener() {
@@ -189,13 +194,14 @@ public class MainActivity extends Activity {
 
         // 4) options
         LinearLayout opt = card("4️⃣ الخيارات");
-        CheckBox auto = new CheckBox(this);
+        final CheckBox auto = new CheckBox(this);
         auto.setText("ترجمة الرسائل الإنجليزية الواردة تلقائياً (تظهر فوق المحادثة)");
         auto.setChecked(Prefs.autoIncoming(this));
         auto.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean c) { Prefs.setAutoIncoming(MainActivity.this, c); }
         });
-        opt.addView(auto);
+        if (Prefs.hasWaHelper(this)) opt.addView(auto);
+        else opt.addView(text("الترجمة التلقائية للرسائل الواردة متوفرة في النسخة الكاملة فقط.", 13, 0xFF666666, false));
 
         // 5) start
         startBtn = button("", 0xFFD32F2F, new View.OnClickListener() {
@@ -239,7 +245,8 @@ public class MainActivity extends Activity {
         boolean mic = Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         boolean acc = accEnabled();
         boolean notif = Build.VERSION.SDK_INT < 33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
-        set(stOverlay, ov); set(stMic, mic); set(stAcc, acc); set(stNotif, notif);
+        set(stOverlay, ov); set(stMic, mic); set(stNotif, notif);
+        if (Prefs.hasWaHelper(this)) set(stAcc, acc);
         stOffline.setText(Prefs.offlineReady(this) ? "✅ جاهزة" : "⚪ غير منزّلة بعد");
         if (TextUtils.isEmpty(stKey.getText()))
             stKey.setText(Prefs.key(this).isEmpty() ? "⚪ لا يوجد مفتاح" : "✅ يوجد مفتاح محفوظ");
@@ -298,7 +305,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "تعذّر التشغيل: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
-        if (!accEnabled())
+        if (Prefs.hasWaHelper(this) && !accEnabled())
             Toast.makeText(this, "الفقاعة تعمل ✅ — فعّل «خدمة واتساب» ليتم وضع الترجمة في المحادثة تلقائياً", Toast.LENGTH_LONG).show();
         startBtn.postDelayed(new Runnable() { @Override public void run() { refresh(); } }, 300);
     }

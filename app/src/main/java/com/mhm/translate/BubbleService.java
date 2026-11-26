@@ -512,7 +512,12 @@ public class BubbleService extends Service {
         WaAccessibilityService a = WaAccessibilityService.instance;
         if (a == null) {
             copy(lastEnglish);
-            status("⚠️ خدمة واتساب غير مفعّلة (من إعدادات إمكانية الوصول) — تم النسخ، الصقها يدوياً");
+            if (Prefs.hasWaHelper(this)) {
+                status("⚠️ خدمة واتساب غير مفعّلة (من إعدادات إمكانية الوصول) — تم النسخ، الصقها يدوياً");
+            } else {
+                hidePanel();
+                toast("✅ تم النسخ — اضغط مطولاً على خانة الكتابة في واتساب ← لصق");
+            }
             return;
         }
         if (a.insertText(lastEnglish, send)) {
@@ -526,7 +531,7 @@ public class BubbleService extends Service {
 
     private void translateTyped() {
         WaAccessibilityService a = WaAccessibilityService.instance;
-        if (a == null) { status("⚠️ فعّل خدمة MHM في إمكانية الوصول أولاً"); return; }
+        if (a == null) { status(Prefs.hasWaHelper(this) ? "⚠️ فعّل خدمة MHM في إمكانية الوصول أولاً" : "في النسخة الخفيفة: حدّد النص في واتساب واختر «ترجم MHM» من القائمة"); return; }
         String t = a.entryText().trim();
         if (t.isEmpty()) { status("خانة الكتابة في واتساب فارغة — اكتب بالعربي ثم اضغط هنا"); return; }
         if (Tr.isArabic(t)) {
@@ -539,7 +544,7 @@ public class BubbleService extends Service {
 
     private void translateVisible() {
         WaAccessibilityService a = WaAccessibilityService.instance;
-        if (a == null) { status("⚠️ فعّل خدمة MHM في إمكانية الوصول أولاً"); return; }
+        if (a == null) { status(Prefs.hasWaHelper(this) ? "⚠️ فعّل خدمة MHM في إمكانية الوصول أولاً" : "في النسخة الخفيفة: حدّد النص في واتساب واختر «ترجم MHM» من القائمة"); return; }
         List<String> msgs = a.visibleIncomingEnglish(5);
         if (msgs.isEmpty()) { status("لا توجد رسائل إنجليزية ظاهرة في المحادثة"); return; }
         incomingBox.removeAllViews();

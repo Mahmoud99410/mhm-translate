@@ -34,7 +34,9 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk out/MHM-Translate.apk
+          cp app/build/outputs/apk/full/release/app-full-release.apk out/MHM-Translate.apk
+          cp app/build/outputs/apk/lite/release/app-lite-release.apk out/MHM-Translate-Lite.apk
+          ls -la out
 
       - uses: actions/upload-artifact@v4
         with:
@@ -51,6 +53,8 @@ jobs:
         with:
           tag_name: latest
           name: MHM Translate v1.0.${{ github.run_number }}
-          body: "📱 Android APK: MHM-Translate.apk — build ${{ github.run_number }}"
+          body: "📱 MHM-Translate.apk (كامل) — 📱 MHM-Translate-Lite.apk (خفيف بدون خدمة إمكانية الوصول) — build ${{ github.run_number }}"
           make_latest: true
-          files: out/MHM-Translate.apk
+          files: |
+            out/MHM-Translate.apk
+            out/MHM-Translate-Lite.apk
