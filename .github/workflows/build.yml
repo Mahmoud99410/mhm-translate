@@ -1,0 +1,56 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Use the runner's Android SDK
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build release APK
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleRelease 2>&1 | tee build.log || { grep -B2 -A8 -E "What went wrong|error:|e: " build.log | head -80 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk out/MHM-Translate.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MHM-Translate-APK
+          path: out/*.apk
+
+      - name: Replace "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete latest --cleanup-tag -y || true
+
+      - name: Publish "latest" release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: MHM Translate v1.0.${{ github.run_number }}
+          body: "📱 Android APK: MHM-Translate.apk — build ${{ github.run_number }}"
+          make_latest: true
+          files: out/MHM-Translate.apk

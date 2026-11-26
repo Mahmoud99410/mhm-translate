@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MHM Translate</string>
+    <string name="process_label">ترجم MHM</string>
+    <string name="acc_label">MHM Translate — واتساب</string>
+    <string name="acc_desc">يسمح لـ MHM Translate بوضع الترجمة الإنجليزية في خانة الكتابة في واتساب، وإرسالها، وترجمة الرسائل الإنجليزية الواردة تلقائياً. لا يقرأ أي تطبيق غير واتساب.</string>
+</resources>

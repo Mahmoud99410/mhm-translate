@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+def runNo = Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+
+android {
+    namespace 'com.mhm.translate'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.mhm.translate'
+        minSdk 24
+        targetSdk 34
+        versionCode runNo
+        versionName "1.0.${runNo}"
+    }
+
+    signingConfigs {
+        release {
+            // Same key on every build, so new versions install over old ones.
+            storeFile file('mhm-translate.jks')
+            storePassword 'mhmtranslate2026'
+            keyAlias 'mhm'
+            keyPassword 'mhmtranslate2026'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    // Offline Google translation (fallback when Gemini is unavailable)
+    implementation 'com.google.mlkit:translate:17.0.3'
+}
